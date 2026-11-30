@@ -6,6 +6,7 @@ keep_vars = true
 
 # Custom domain (DNS record and certificate are created on deploy). The workers.dev address stays on too.
 routes = [{ pattern = "mcp.chordotc.com", custom_domain = true }]
+workers_dev = true
 
 # Weekly sweep of Pro income to the Chord Treasury Safe (Mondays 03:17 UTC).
 [triggers]
