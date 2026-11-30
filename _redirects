@@ -1,2 +1,4 @@
 /arc-mcp https://chordotc.com/cadence/ 301
 /arc-mcp/ https://chordotc.com/cadence/ 301
+/riptide https://chordotc.com/riptide/ 301
+/riptide/* https://chordotc.com/riptide/:splat 301
