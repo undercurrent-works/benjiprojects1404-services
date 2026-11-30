@@ -195,7 +195,7 @@ const TOOLS = [
       return { checked_at: j.rows?.[0] ? new Date(j.rows[0].ts * 1000).toISOString() : null,
         rows: (j.rows || []).map(r => ({ pair: r.pair, size_usd: r.size, against: r.ref_src, best_gap_after_costs_pct: r.net_best == null ? null : +(r.net_best * 100).toFixed(3),
           would_trade: !!r.would_trade, paused: r.alert || null, error: r.error || null })),
-        dashboard: "https://benjiprojects1404-services.pages.dev/riptide/" };
+        dashboard: "https://chordotc.com/riptide/" };
     },
   },
   {
