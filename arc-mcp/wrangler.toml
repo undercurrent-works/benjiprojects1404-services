@@ -4,6 +4,9 @@ compatibility_date = "2026-10-01"
 # Keep vars/secrets set in the Cloudflare dashboard (ARC_RPC_URL, SELLER_PRIVATE_KEY, CIRCLE_API_KEY) across deploys.
 keep_vars = true
 
+# Custom domain (DNS record and certificate are created on deploy). The workers.dev address stays on too.
+routes = [{ pattern = "mcp.chordotc.com", custom_domain = true }]
+
 # Weekly sweep of Pro income to the Chord Treasury Safe (Mondays 03:17 UTC).
 [triggers]
 crons = ["17 3 * * 1"]
