@@ -623,7 +623,7 @@ export default {
         tools: TOOLS.map(t => t.name), openapi: url.origin + "/openapi.json",
         pro_tools: PRO_TOOLS.map(t => ({ name: t.name, price_usdc: Number(t.price) / 1e6, http: url.origin + "/x402/" + t.name })),
         payments: { protocol: "x402 v2, scheme exact", network: NETWORK, asset: "USDC", pay_to: w ? w.address : null, settled_by: "Circle Facilitator Service", enabled: !!w },
-        read_only: true, signs_or_sends: "never on your behalf; payments only move USDC you authorise to Cadence's receive wallet", source: "https://github.com/benjiprojects1404-maker/benjiprojects1404-services/tree/main/arc-mcp" });
+        read_only: true, signs_or_sends: "never on your behalf; payments only move USDC you authorise to Cadence's receive wallet", source: "https://github.com/undercurrent-works/benjiprojects1404-services/tree/main/arc-mcp" });
     }
     if ((url.pathname === "/openapi.json" || url.pathname === "/.well-known/openapi.json") && req.method === "GET") return reply(openapi(url.origin, env));
     if (url.pathname === "/.well-known/x402" && req.method === "GET") return reply({ version: 1, resources: PRO_TOOLS.map(t => url.origin + "/x402/" + t.name), openapi: url.origin + "/openapi.json" });
