@@ -526,7 +526,7 @@ function openapi(origin, env) {
   return { openapi: "3.1.0",
     info: { title: "Cadence", version: SERVER.version,
       description: "Pay-per-call reports on Circle's Arc mainnet: any wallet or token, read live from the chain and Arc's explorer. $0.005 in USDC on Arc per call via x402, settled by Circle. Read-only: nothing signs or sends on your behalf. Free tools are on the MCP endpoint at /mcp.",
-      contact: { name: "Undercurrent Works", url: "https://chordotc.com/cadence/", email: "benjamin@chordotc.com" },
+      contact: { name: "Undercurrent Works", url: "https://chordotc.com/cadence/", email: "hello@chordotc.com" },
       "x-guidance": "POST JSON arguments to /x402/<tool>. The first call returns 402 with PAYMENT-REQUIRED; sign the x402 v2 exact (EIP-3009) authorization for USDC on eip155:5042 and retry with PAYMENT-SIGNATURE. A failed report is never charged." },
     servers: [{ url: origin }], tags: [{ name: "Pro", description: "Paid tools, $0.005 each" }], paths };
 }
