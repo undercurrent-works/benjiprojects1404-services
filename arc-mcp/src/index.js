@@ -11,7 +11,7 @@
 
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.4.1" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.4.2" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const ARC_RPC = "https://rpc.mainnet.arc.io";
 const EXPLORER = "https://explorer.arc.io";
@@ -111,6 +111,46 @@ async function tokenMeta(env, addr) {
   const [s, d] = await Promise.all([call(env, a, SEL.symbol).catch(() => "0x"), call(env, a, SEL.decimals).catch(() => "0x")]);
   return { sym: decodeString(s) || "TOKEN", dec: d && d !== "0x" ? Number(BigInt(d)) : 18, listed: false };
 }
+// ---------- Argus launchpad tokens (argus.world) ----------
+// Argus launches three kinds of token, each from its own portal. In all three, wallet-to-wallet transfers are never
+// taxed (read from the verified sources), so they settle on Chord; the creator's tax is only charged on pool trades.
+const CLONE_RE = /^0x363d3d373d3d3d363d73([0-9a-fA-F]{40})5af43d82803e903d91602b57fd5bf3$/;
+const ARGUS_SEL = { portal: "6425666b", currentTaxes: "0xeb1e7387", graduated: "0xe7c2b772", taxExpiry: "0x9963b6a4",
+  hook: "0x7f5a7c7b", buyTaxBps: "0xc473413a", sellTaxBps: "0xcffd129c", totalFeeBpsOf: "0x9b5973ed" };
+const ARGUS_PORTALS = {
+  "0x0f1c7cb26d6cd36bd4189e41947658b39437587a": "v3", // ArgusTaxToken: the tax is in the token, on Uniswap v3 pool trades
+  "0xb021be536808f551b31789422fd28a6c9c6e97da": "v4", // ArgusV4LaunchToken: no tax in the token; the v4 pool charges the fee
+  "0xeed7559b8a6abf64427dc41cb5cc6400109c5d93": "v5", // ArgusV5RewardedToken: no tax in the token; the v4 hook taxes trades
+};
+const pct = bps => +(Number(bps) / 100).toFixed(2);
+async function argusInfo(env, a) {
+  const p = await call(env, a, "0x" + ARGUS_SEL.portal);
+  const portal = p && p.length >= 66 ? "0x" + p.slice(26, 66).toLowerCase() : null;
+  const kind = ARGUS_PORTALS[portal];
+  if (!kind) return null;
+  const num = h => (h && h.length >= 66 ? Number(BigInt(h.slice(0, 66))) : null);
+  const base = { launchpad: "Argus (argus.world)", portal, wallet_to_wallet_tax: "none, so it can trade on Chord" };
+  if (kind === "v3") {
+    const [t, g, e] = await Promise.all([call(env, a, ARGUS_SEL.currentTaxes), call(env, a, ARGUS_SEL.graduated), call(env, a, ARGUS_SEL.taxExpiry)]);
+    const expiry = num(e), out = { ...base, type: "Argus tax token (Uniswap v3)", graduated: num(g) === 1,
+      pool_trade_tax: { buy_pct: pct(BigInt(t.slice(0, 66))), sell_pct: pct(BigInt("0x" + t.slice(66, 130))) },
+      owner_can: "only lower the taxes or renounce; no mint, pause, blocklist or upgrade" };
+    if (expiry) out.tax_ends = new Date(expiry * 1000).toISOString();
+    out.notes = [out.graduated ? "The sell tax is charged on top of the amount sold, so approve the amount plus the sell tax (a full-balance sell pays none)." : "Still on the Argus bonding curve: it can't trade on a pool until it graduates."];
+    return out;
+  }
+  if (kind === "v4") {
+    const f = await call(env, portal, ARGUS_SEL.totalFeeBpsOf + addrWord(a));
+    return { ...base, type: "Argus launch token (Uniswap v4)", pool_trade_fee_pct: pct(num(f)),
+      owner_can: "nothing: the owner is a label for the creator, with no powers" };
+  }
+  const h = await call(env, a, ARGUS_SEL.hook);
+  const hook = "0x" + h.slice(26, 66);
+  const [b, s] = await Promise.all([call(env, hook, ARGUS_SEL.buyTaxBps), call(env, hook, ARGUS_SEL.sellTaxBps)]);
+  return { ...base, type: "Argus rewarded token (Uniswap v4 hook)", hook, pool_trade_tax: { buy_pct: pct(num(b)), sell_pct: pct(num(s)) },
+    owner_can: "nothing in the token: no mint, pause, blocklist or upgrade" };
+}
+
 const STATUS = ["none", "open", "filled", "cancelled"];
 async function readOffer(env, id) {
   const w = words(await call(env, chordAddr(env), SEL.getOffer + word(id)));
@@ -381,7 +421,7 @@ const TOOLS = [
   },
   {
     name: "chord_token_check",
-    description: "Safety check of any Arc token's code, the same check Chord's site runs on unlisted tokens: upgradeable proxy, owner powers (mint, pause, block wallets, change a tax, cap wallets, switch trading off) and a live transfer tax (which Chord refuses). Facts, not a rating. Read-only.",
+    description: "Safety check of any Arc token's code, the same check Chord's site runs on unlisted tokens: upgradeable proxy, owner powers (mint, pause, block wallets, change a tax, cap wallets, switch trading off) and a live transfer tax (which Chord refuses). Follows minimal clones to the real code. For Argus launchpad tokens it also reads which kind it is, its buy/sell tax on pool trades and what the creator can still change. Facts, not a rating. Read-only.",
     inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc" } }, required: ["token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run({ token }, env) {
@@ -391,8 +431,11 @@ const TOOLS = [
       if (!code || code === "0x") return { token: a, verdict: "no contract at this address" };
       const [impl, beacon] = await Promise.all(["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"]
         .map(slot => rpc(env, "eth_getStorageAt", [a, slot, "latest"])));
-      let logic = code, upgradeable = false;
-      if (BigInt(impl) > 0n) { upgradeable = true; logic = await rpc(env, "eth_getCode", ["0x" + impl.slice(26), "latest"]); }
+      let logic = code, upgradeable = false, clone = null;
+      // EIP-1167 minimal clone (Argus and most launchpads): fixed forever, but the real code lives at the target.
+      const m = CLONE_RE.exec(code);
+      if (m) { clone = "0x" + m[1].toLowerCase(); logic = await rpc(env, "eth_getCode", [clone, "latest"]); }
+      else if (BigInt(impl) > 0n) { upgradeable = true; logic = await rpc(env, "eth_getCode", ["0x" + impl.slice(26), "latest"]); }
       else if (BigInt(beacon) > 0n) { upgradeable = true; try { const bi = await call(env, "0x" + beacon.slice(26), "0x5c60da1b"); logic = await rpc(env, "eth_getCode", ["0x" + bi.slice(26), "latest"]); } catch {} }
       const sels = new Set(); for (const c of upgradeable ? [logic, code] : [logic]) { const h = c.slice(2); for (let i = 0; i < h.length;) { const op = parseInt(h.substr(i, 2), 16); i += 2; if (op >= 0x60 && op <= 0x7f) { if (op === 0x63) sels.add(h.substr(i, 8)); else if (op === 0x62) sels.add("00" + h.substr(i, 6)); i += (op - 0x5f) * 2; } } }
       const POW = { "mint new tokens": ["40c10f19", "a0712d68", "4e6ec247", "449a52f8", "cc872b66"], "block wallets": ["f9f92be4", "44337ea1", "153b0d1e", "455a4396", "342aa8b5", "9c0db5f3", "ffecf516", "00b8cf2a", "a0e38492", "8d1fdf2f"],
@@ -401,13 +444,15 @@ const TOOLS = [
       let owner = null; try { const r = await call(env, a, "0x8da5cb5b"); if (r && r.length >= 66) owner = "0x" + r.slice(26, 66); } catch {}
       const renounced = owner && /^0x0{40}$|^0x0{36}dead$/i.test(owner) && !sels.has("91d14854");
       const powers = renounced ? [] : Object.entries(POW).filter(([, s]) => s.some(x => sels.has(x))).map(([k]) => k);
+      const argus = sels.has(ARGUS_SEL.portal) ? await argusInfo(env, a).catch(() => null) : null;
       let tax = null;
-      for (const x of ["24a9d853", "3eacd2f8", "5de78d7a", "77d2300e", "23cbe1f3", "a071dcf4", "3b124fe7", "4f7041a5", "cc1776d3", "42a11095", "ca9ec199", "47062402", "2b14ca56", "8124f7ac", "acb2ad6f", "13114a9d", "d85ba063", "6a486a8e", "98118cb4", "771a3a1d", "7fd6f15c"]) {
+      if (!argus) for (const x of ["24a9d853", "3eacd2f8", "5de78d7a", "77d2300e", "23cbe1f3", "a071dcf4", "3b124fe7", "4f7041a5", "cc1776d3", "42a11095", "ca9ec199", "47062402", "2b14ca56", "8124f7ac", "acb2ad6f", "13114a9d", "d85ba063", "6a486a8e", "98118cb4", "771a3a1d", "7fd6f15c"]) {
         if (!sels.has(x)) continue;
         try { const v = BigInt((await call(env, a, "0x" + x)).slice(0, 66)); if (v > 0n && v < 10n ** 6n) { tax = "0x" + x; break; } } catch {}
       }
       const flags = [...(tax ? ["charges a transfer tax, so a Chord trade with it will fail"] : []), ...(upgradeable ? ["upgradeable: its code can be replaced"] : []), ...powers.map(p => "the owner can " + p)];
       return { token: a, symbol: meta.sym, listed_on_chord: meta.listed, owner: owner && !renounced ? owner : renounced ? "renounced" : null,
+        ...(clone ? { code: `minimal clone of ${clone}: fixed, can't be upgraded` } : {}), ...(argus ? { argus } : {}),
         flags, clean: !flags.length, note: meta.listed ? "Listed on Chord (official tokens like USDC and EURC are upgradeable by design)." : "Facts read from the code, not a rating. Always check the address is the token you mean." };
     },
   },
