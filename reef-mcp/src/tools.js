@@ -139,7 +139,7 @@ async function describeOffers(list) {
       maker_gives: o.makerGivesNative ? `${bdag} BDAG` : `${tokAmt} ${m.symbol}`, maker_wants: o.makerGivesNative ? `${tokAmt} ${m.symbol}` : `${bdag} BDAG`,
       token: o.token, price: `1 ${m.symbol} = ${fmtNum(num(o.amountNative, 18) / num(o.amountToken, m.decimals), 8)} BDAG`,
       who_can_fill: lc(o.taker) === ZERO ? "anyone" : `only ${o.taker}`, expires: Number(o.expiresAt) ? new Date(Number(o.expiresAt) * 1000).toISOString() : "never",
-      maker_still_funded_and_approved: ready, fee_bps: Number(o.feeBpsAtCreation), open_in_handshake: linkOffer(id) };
+      maker_still_funded_and_approved: status === "Open" && !expired ? ready : null, fee_bps: Number(o.feeBpsAtCreation), open_in_handshake: linkOffer(id) };
   });
 }
 
@@ -228,7 +228,7 @@ async function tokenSafety({ token }) {
     const day = until ? new Date(until * 1000).toISOString().slice(0, 10) : "";
     const p = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
     items.push(pct >= 50 ? ["ok", `LP ${p}% locked or burned${day ? `, first unlock ${day}` : ""}`] : pct > 0 ? ["warn", `Only ${p}% of the LP locked or burned: the rest can be pulled`] : ["bad", "LP not locked: the liquidity can be removed at any time"]);
-    items.push(["info", `Reef pool: ${fmtNum(Number(pool.liquidityBDAG), 2)} BDAG liquidity, 24h volume ${pool.volume24hBDAG ?? "?"} BDAG`]);
+    items.push(["info", `Reef pool: ${fmtNum(Number(pool.liquidityBDAG), 2)} BDAG liquidity, 24h volume ${pool.volume24hBDAG != null ? fmtNum(Number(pool.volume24hBDAG), 2) : "?"} BDAG`]);
   } else if (pool === null) items.push(["na", "No BDAG pool on Reef, so no LP lock to check"]);
   else items.push(["na", "LP lock: couldn't check just now"]);
   const summary = items.some((x) => x[0] === "bad") ? "bad" : items.some((x) => x[0] === "warn") ? "caution" : "ok";
@@ -309,7 +309,8 @@ async function prepare({ action, from, to, amount, token, offer_id }) {
     case "fill_offer": {
       const n = Number(offer_id); if (!Number.isInteger(n) || n < 1) throw new Error("offer_id must be a Handshake offer number");
       const { offer } = await handshakeOffers({ id: n });
-      return { action, offer, url: linkOffer(n), steps: ["Open the link: Handshake shows this offer at the top", "Check both amounts and the maker", "Approve the token if you pay in a token, then press Fill and confirm"], estimated_cost: gas("fill_offer"), safety: sign };
+      const warning = offer.status !== "Open" ? `This offer is ${offer.status}: it can't be filled.` : offer.maker_still_funded_and_approved === false ? "The maker no longer holds or has approved their side, so a fill would fail right now." : null;
+      return { action, offer, ...(warning ? { warning } : {}), url: linkOffer(n), steps: ["Open the link: Handshake shows this offer at the top", "Check both amounts and the maker", "Approve the token if you pay in a token, then press Fill and confirm"], estimated_cost: gas("fill_offer"), safety: sign };
     }
     case "create_offer":
       return { action, url: linkHandshake(), steps: ["Open Handshake and connect your wallet", "Choose what you give and what you want, the amounts, and optionally a private taker and expiry", "Your side stays in your wallet (covered by an approval) until someone fills", "Share the offer link it gives you"], estimated_cost: gas("create_offer"), safety: sign };
