@@ -1,0 +1,7 @@
+name = "reef-mcp"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# Custom domain (DNS record and certificate are created on deploy). The workers.dev address stays on too.
+routes = [{ pattern = "mcp.reefdex.fyi", custom_domain = true }]
+workers_dev = true

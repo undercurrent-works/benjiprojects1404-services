@@ -1,0 +1,349 @@
+// The Reef MCP tools. Read-and-prepare only: every tool reads public chain 1404 data or builds a link that fills in
+// Reef, Nodal or Handshake for the person to check and confirm in their own wallet.
+import { ADDR, IF, EXPLORER, KITCHEN_FACTORIES, RPCS, batch, ethCall, decode, one, api, pairs, explorer, rpcHeights } from "./chain.js";
+import { isAddr, toUnits, fromUnits, plain, num, priceImpactPct, depth, round, fmtNum, linkSwap, linkAddLiquidity, linkPools, linkOffer, linkHandshake, linkLock, STATUS, GAS_UNITS } from "./lib.js";
+
+const ZERO = "0x0000000000000000000000000000000000000000";
+const BURN = new Set([ZERO, "0x000000000000000000000000000000000000dead"]);
+const lc = (a) => String(a || "").toLowerCase();
+const BDAG = { native: true, address: ADDR.WBDAG, symbol: "BDAG", decimals: 18, ref: "BDAG" };
+const NOTE = "Read from BlockDAG chain 1404 (community side). Prices move every block; nothing here is advice.";
+
+// ---------- tokens ----------
+async function tokenMeta(addr) {
+  const a = lc(addr);
+  const [s, d] = await batch([ethCall(a, IF.erc20, "symbol"), ethCall(a, IF.erc20, "decimals")]);
+  const sym = decode(IF.erc20, "symbol", s)?.[0];
+  const dec = decode(IF.erc20, "decimals", d)?.[0];
+  if (dec === undefined || dec === null) throw new Error(`${addr} doesn't look like a token on chain 1404 (no decimals())`);
+  return { native: false, address: a, symbol: sym || a.slice(0, 8), decimals: Number(dec), ref: a };
+}
+export async function resolveToken(ref) {
+  const r = String(ref || "").trim();
+  if (!r) throw new Error("token is required: BDAG, a symbol listed on Reef (e.g. REEF), or a 0x address");
+  const l = r.toLowerCase();
+  if (l === "bdag" || l === "native") return { ...BDAG };
+  if (l === "wbdag" || l === ADDR.WBDAG) return { native: false, address: ADDR.WBDAG, symbol: "WBDAG", decimals: 18, ref: ADDR.WBDAG };
+  const list = await pairs().catch(() => []);
+  if (isAddr(r)) {
+    const p = list.find((x) => lc(x.token) === l);
+    return p ? { native: false, address: l, symbol: p.symbol, decimals: Number(p.decimals), ref: l } : tokenMeta(l);
+  }
+  const hits = list.filter((x) => lc(x.symbol) === l);
+  if (hits.length === 1) return { native: false, address: lc(hits[0].token), symbol: hits[0].symbol, decimals: Number(hits[0].decimals), ref: hits[0].symbol };
+  if (hits.length > 1) throw new Error(`More than one Reef token is called ${r}: ${hits.map((h) => h.token).join(", ")}. Use the address.`);
+  throw new Error(`No token called "${r}" has a pool on Reef. Use its 0x address, or reef_top_pools to see what's listed.`);
+}
+
+async function getPairs(list) { // list of [a, b] → pair address or null
+  const res = await batch(list.map(([a, b]) => ethCall(ADDR.FACTORY, IF.factory, "getPair", [a, b])));
+  return res.map((h) => { const p = decode(IF.factory, "getPair", h)?.[0]; return p && lc(p) !== ZERO ? lc(p) : null; });
+}
+async function reserves(pairAddrs) { // → [{ pair, token0, r0, r1, supply }]
+  const calls = [];
+  for (const p of pairAddrs) calls.push(ethCall(p, IF.pair, "token0"), ethCall(p, IF.pair, "getReserves"), ethCall(p, IF.pair, "totalSupply"));
+  const res = await batch(calls);
+  return pairAddrs.map((p, i) => {
+    const t0 = decode(IF.pair, "token0", res[i * 3])?.[0], rs = decode(IF.pair, "getReserves", res[i * 3 + 1]), ts = decode(IF.pair, "totalSupply", res[i * 3 + 2])?.[0];
+    return { pair: p, token0: lc(t0), r0: rs ? rs[0] : 0n, r1: rs ? rs[1] : 0n, supply: ts ?? 0n };
+  });
+}
+const sideReserves = (rv, tokenIn) => (lc(tokenIn) === rv.token0 ? [rv.r0, rv.r1] : [rv.r1, rv.r0]);
+
+// Best Reef path: direct pool, else through WBDAG.
+async function reefPath(a, b) {
+  if (lc(a) === lc(b)) throw new Error("from and to are the same token");
+  const [direct, viaA, viaB] = await getPairs([[a, b], [a, ADDR.WBDAG], [ADDR.WBDAG, b]]);
+  if (direct) return { path: [a, b], pools: [direct] };
+  if (lc(a) !== ADDR.WBDAG && lc(b) !== ADDR.WBDAG && viaA && viaB) return { path: [a, ADDR.WBDAG, b], pools: [viaA, viaB] };
+  return null;
+}
+
+// ---------- tool bodies ----------
+async function reefQuote({ from, to, amount }) {
+  const [tin, tout] = await Promise.all([resolveToken(from), resolveToken(to)]);
+  if (tin.native && tout.native) throw new Error("from and to are both BDAG");
+  if ((tin.native && tout.address === ADDR.WBDAG) || (tout.native && tin.address === ADDR.WBDAG)) return { note: "BDAG and WBDAG are 1:1: wrapping or unwrapping, no pool and no price impact.", you_pay: `${amount} ${tin.symbol}`, you_get: `${amount} ${tout.symbol}` };
+  const amt = toUnits(amount, tin.decimals);
+  const route = await reefPath(tin.address, tout.address);
+  if (!route) return { found: false, message: `Reef has no pool route from ${tin.symbol} to ${tout.symbol}. Try nodal_route (it also checks other exchanges on chain 1404).`, reef_pools: linkPools() };
+  const [amountsHex] = await batch([ethCall(ADDR.ROUTER, IF.router, "getAmountsOut", [amt, route.path])]);
+  const amounts = decode(IF.router, "getAmountsOut", amountsHex)?.[0];
+  if (!amounts) throw new Error("Reef's router couldn't quote this (the amount may be larger than the pool)");
+  const out = amounts[amounts.length - 1];
+  const rvs = await reserves(route.pools);
+  const decs = [tin.decimals, ...(route.path.length === 3 ? [18] : []), tout.decimals];
+  const hops = rvs.map((rv, i) => { const [ri, ro] = sideReserves(rv, route.path[i]); return { reserveIn: num(ri, decs[i]), reserveOut: num(ro, decs[i + 1]) }; });
+  const impact = priceImpactPct(num(amt, tin.decimals), num(out, tout.decimals), hops);
+  const minOut = (out * 995n) / 1000n;
+  const warn = impact === null ? null : impact >= 15 ? "Very high price impact: this trade moves the pool a lot. Consider a smaller amount or a Handshake OTC offer." : impact >= 5 ? "High price impact: consider a smaller amount." : null;
+  return {
+    venue: "Reef DEX (chain 1404)", route: [tin.symbol, ...(route.path.length === 3 ? ["WBDAG"] : []), tout.symbol].join(" → "),
+    you_pay: `${fromUnits(amt, tin.decimals)} ${tin.symbol}`, you_get: `${fromUnits(out, tout.decimals)} ${tout.symbol}`,
+    minimum_at_0_5pct_slippage: `${fromUnits(minOut, tout.decimals)} ${tout.symbol}`,
+    price: `1 ${tin.symbol} ≈ ${fmtNum(num(out, tout.decimals) / num(amt, tin.decimals), 8)} ${tout.symbol}`,
+    price_impact_pct: impact === null ? null : round(impact, 3), pool_fee: `0.30% per pool (${route.pools.length} pool${route.pools.length > 1 ? "s" : ""})`,
+    ...(warn ? { warning: warn } : {}),
+    open_in_reef: linkSwap("reef", tin.ref, tout.ref, plain(amt, tin.decimals)), note: NOTE,
+  };
+}
+
+async function topPools({ sort = "liquidity", limit = 10 }) {
+  const [pl, tk] = await Promise.all([api("/pairs"), api("/tickers", 120000).catch(() => null)]);
+  const ticks = new Map((tk?.tickers || []).map((t) => [lc(t.pair), t]));
+  let rows = (pl.pairs || []).map((p) => {
+    const t = ticks.get(lc(p.pair)) || {};
+    return { symbol: p.symbol, name: p.name, token: p.token, pool: p.pair, liquidity_bdag: Number(p.liquidityBDAG), volume_24h_bdag: t.volume24hBDAG != null ? Number(t.volume24hBDAG) : null,
+      swaps_24h: t.swaps24h ?? null, price_bdag: p.priceBDAG, change_24h_pct: t.change24hPct ?? null, lp_locked_or_burned_pct: p.lpLockedOrBurnedPct, swap: linkSwap("reef", "BDAG", p.token) };
+  });
+  const key = sort === "volume" ? "volume_24h_bdag" : sort === "change" ? "change_24h_pct" : "liquidity_bdag";
+  rows.sort((a, b) => (b[key] ?? -Infinity) - (a[key] ?? -Infinity));
+  const n = Math.max(1, Math.min(50, Number(limit) || 10));
+  const total = rows.reduce((s, r) => s + (r.liquidity_bdag || 0), 0);
+  rows = rows.slice(0, n).map((r, i) => ({ rank: i + 1, ...r, liquidity_bdag: round(r.liquidity_bdag, 6), volume_24h_bdag: r.volume_24h_bdag === null ? null : round(r.volume_24h_bdag, 6) }));
+  return { sorted_by: key, pools_on_reef: (pl.pairs || []).length, total_liquidity_bdag: round(total, 6), data_updated: pl.updated, pools: rows,
+    note: "BDAG pools only. Liquidity counts both sides in BDAG. 24h volume is the BDAG side of each swap. " + NOTE };
+}
+
+async function poolDepth({ token }) {
+  const t = await resolveToken(token);
+  if (t.native || t.address === ADDR.WBDAG) throw new Error("give the other token of a BDAG pool, e.g. REEF");
+  const [pair] = await getPairs([[t.address, ADDR.WBDAG]]);
+  if (!pair) return { found: false, message: `${t.symbol} has no BDAG pool on Reef.` };
+  const [rv] = await reserves([pair]);
+  const [rB, rT] = rv.token0 === ADDR.WBDAG ? [rv.r0, rv.r1] : [rv.r1, rv.r0];
+  const x = num(rB, 18), y = num(rT, t.decimals);
+  const price = x / y;
+  const levels = [0.01, 0.02, 0.05, 0.1].map((p) => {
+    const d = depth(x, y, p);
+    return { move_pct: p * 100, buy_to_push_price_up: `${fmtNum(d.buyBdag, 2)} BDAG`, sell_to_push_price_down: `${fmtNum(d.sellToken, 4)} ${t.symbol} (≈ ${fmtNum(d.sellToken * price, 2)} BDAG)` };
+  });
+  return { pool: pair, pair: `${t.symbol} / BDAG`, reserves: { BDAG: fromUnits(rB, 18, 4), [t.symbol]: fromUnits(rT, t.decimals, 6) },
+    price: `1 ${t.symbol} ≈ ${fmtNum(price, 8)} BDAG`, liquidity_bdag: fmtNum(2 * x, 2), depth: levels,
+    explain: "How much a single trade must be to move this pool's price by each amount, including Reef's 0.30% fee.", open_in_reef: linkSwap("reef", "BDAG", t.ref), note: NOTE };
+}
+
+async function hsOffers(ids) {
+  const calls = []; for (const id of ids) calls.push(ethCall(ADDR.HANDSHAKE, IF.hs, "getOffer", [id]), ethCall(ADDR.HANDSHAKE, IF.hs, "offerReady", [id]));
+  const res = await batch(calls);
+  return ids.map((id, i) => { const o = decode(IF.hs, "getOffer", res[i * 2])?.[0]; const ready = decode(IF.hs, "offerReady", res[i * 2 + 1])?.[0]; return o ? { id, o, ready: ready ?? null } : null; }).filter(Boolean);
+}
+async function describeOffers(list) {
+  const toks = [...new Set(list.map((x) => lc(x.o.token)))];
+  const metas = new Map(await Promise.all(toks.map(async (a) => [a, await resolveToken(a).catch(() => ({ symbol: a.slice(0, 8), decimals: 18, address: a }))])));
+  const now = Date.now() / 1000;
+  return list.map(({ id, o, ready }) => {
+    const m = metas.get(lc(o.token)); const tokAmt = fromUnits(o.amountToken, m.decimals), bdag = fromUnits(o.amountNative, 18);
+    const status = STATUS[Number(o.status)] || "None"; const expired = Number(o.expiresAt) > 0 && Number(o.expiresAt) < now;
+    return { id, status: status === "Open" && expired ? "Expired" : status, maker: o.maker,
+      maker_gives: o.makerGivesNative ? `${bdag} BDAG` : `${tokAmt} ${m.symbol}`, maker_wants: o.makerGivesNative ? `${tokAmt} ${m.symbol}` : `${bdag} BDAG`,
+      token: o.token, price: `1 ${m.symbol} = ${fmtNum(num(o.amountNative, 18) / num(o.amountToken, m.decimals), 8)} BDAG`,
+      who_can_fill: lc(o.taker) === ZERO ? "anyone" : `only ${o.taker}`, expires: Number(o.expiresAt) ? new Date(Number(o.expiresAt) * 1000).toISOString() : "never",
+      maker_still_funded_and_approved: status === "Open" && !expired ? ready : null, fee_bps: Number(o.feeBpsAtCreation), open_in_handshake: linkOffer(id) };
+  });
+}
+
+async function positions({ address }) {
+  if (!isAddr(address)) throw new Error("address must be a 0x address on chain 1404");
+  const a = lc(address);
+  const list = await pairs();
+  const calls = [{ method: "eth_getBalance", params: [a, "latest"] }, ethCall(ADDR.WBDAG, IF.erc20, "balanceOf", [a]), ethCall(ADDR.HANDSHAKE, IF.hs, "totalOffers"), ethCall(ADDR.LOCK, IF.lock, "locksForOwner", [a])];
+  for (const p of list) calls.push(ethCall(p.token, IF.erc20, "balanceOf", [a]), ethCall(p.pair, IF.pair, "balanceOf", [a]), ethCall(p.pair, IF.pair, "totalSupply"));
+  const res = await batch(calls);
+  const bdag = res[0] ? BigInt(res[0]) : 0n, wbdag = decode(IF.erc20, "balanceOf", res[1])?.[0] ?? 0n;
+  const totalOffers = Number(decode(IF.hs, "totalOffers", res[2])?.[0] ?? 0n);
+  const lockIds = decode(IF.lock, "locksForOwner", res[3])?.[0] || [];
+  const tokens = [], lp = [];
+  list.forEach((p, i) => {
+    const bal = decode(IF.erc20, "balanceOf", res[4 + i * 3])?.[0] ?? 0n, lpBal = decode(IF.pair, "balanceOf", res[5 + i * 3])?.[0] ?? 0n, sup = decode(IF.pair, "totalSupply", res[6 + i * 3])?.[0] ?? 0n;
+    const dec = Number(p.decimals);
+    if (bal > 0n) tokens.push({ symbol: p.symbol, token: p.token, balance: fromUnits(bal, dec), value_bdag_at_pool_price: p.priceBDAG ? round(num(bal, dec) * p.priceBDAG, 6) : null });
+    if (lpBal > 0n && sup > 0n) {
+      const share = num(lpBal, 18) / num(sup, 18);
+      lp.push({ pool: `${p.symbol} / BDAG`, pair: p.pair, share_pct: round(share * 100, 4), bdag_side: fmtNum(Number(p.reserveBDAG) * share, 4), token_side: `${fmtNum(Number(p.reserveToken) * share, 4)} ${p.symbol}`, remove: linkPools() });
+    }
+  });
+  // Handshake: offers made by this address that are still open, and private offers waiting for it.
+  const ids = []; for (let id = totalOffers; id >= 1 && ids.length < 400; id--) ids.push(id);
+  const offers = (await hsOffers(ids)).filter(({ o }) => Number(o.status) === 1 && (lc(o.maker) === a || lc(o.taker) === a));
+  const desc = await describeOffers(offers);
+  // Reef Lock
+  const lockRes = await batch(lockIds.map((id) => ethCall(ADDR.LOCK, IF.lock, "getLock", [id])));
+  const now = Date.now() / 1000;
+  const locks = [];
+  for (let i = 0; i < lockIds.length; i++) {
+    const L = decode(IF.lock, "getLock", lockRes[i])?.[0]; if (!L || L.withdrawn) continue;
+    const isLp = list.find((p) => lc(p.pair) === lc(L.token)); const tok = isLp ? null : list.find((p) => lc(p.token) === lc(L.token));
+    const dec = isLp ? 18 : tok ? Number(tok.decimals) : 18;
+    locks.push({ id: Number(lockIds[i]), what: isLp ? `${isLp.symbol} / BDAG LP` : tok ? tok.symbol : L.token, amount: fromUnits(L.amount, dec), unlocks: new Date(Number(L.unlockTime) * 1000).toISOString(), withdrawable_now: Number(L.unlockTime) <= now, manage: linkLock(L.token) });
+  }
+  return { address: a, bdag: fromUnits(bdag, 18, 4), wbdag: fromUnits(wbdag, 18, 4), tokens, liquidity_positions: lp,
+    handshake_open_offers: desc.filter((d) => lc(d.maker) === a), handshake_offers_waiting_for_you: desc.filter((d) => lc(d.maker) !== a), reef_lock: locks,
+    explorer: `${EXPLORER}/address/${address}`, note: "Tokens listed are those with a BDAG pool on Reef. Handshake: the 400 most recent v4.1 offers. " + NOTE };
+}
+
+async function tokenSafety({ token }) {
+  const t = await resolveToken(token);
+  if (t.native) return { token: "BDAG", summary: "ok", checks: [["ok", "BDAG is the chain's own coin, not a token contract"]] };
+  const a = t.address;
+  const [pool, sc] = await Promise.all([
+    api("/pairs/" + a).catch(() => undefined),
+    explorer(`/smart-contracts/${a}`).catch(() => undefined),
+  ]);
+  const kit = await batch(KITCHEN_FACTORIES.map((k) => ({ method: "eth_call", params: [{ to: k.addr, data: "0x5819ad16" + a.slice(2).padStart(64, "0") }, "latest"] }))).catch(() => []);
+  const kitchen = KITCHEN_FACTORIES.find((k, i) => kit[i] && kit[i] !== "0x" && BigInt(kit[i]) === 1n);
+  const items = [];
+  const verified = sc === undefined ? null : !!(sc && sc.is_verified);
+  const STD = new Set(["approve", "transfer", "transferFrom", "increaseAllowance", "decreaseAllowance", "permit", "burn", "burnFrom", "delegate", "delegateBySig"]);
+  const RISKY = /^(mint|_?mint|pause|unpause|blacklist|addToBlacklist|setBlacklist|block|setBot|setBots|setFee|setFees|setTax|setTaxes|updateFees|setMaxTx|setMaxWallet|setMaxTransaction|enableTrading|setTrading|excludeFrom|setExcluded|setRouter|setPair|upgradeTo|upgradeToAndCall|setImplementation|rescue|withdraw|setOwner|transferOwnership)/i;
+  if (kitchen && !verified) { items.push(["ok", `Made by ${kitchen.name}: standard verified token code`], ["ok", "No mint, pause, blocklist or fee functions"]); }
+  else if (verified === null) items.push(["na", "Source code: the explorer didn't answer"]);
+  else if (!verified) items.push(["bad", "Source code not verified: nobody can check what it does"]);
+  else {
+    const abi = sc.abi || [];
+    const writes = abi.filter((x) => x.type === "function" && x.stateMutability !== "view" && x.stateMutability !== "pure").map((x) => x.name);
+    const extra = writes.filter((n) => !STD.has(n));
+    const risky = [...new Set(extra.filter((n) => RISKY.test(n) && !/^renounce/i.test(n)))];
+    let owner = null;
+    if (abi.some((x) => x.name === "owner" && x.type === "function")) { const o = await one("eth_call", [{ to: a, data: "0x8da5cb5b" }, "latest"]).catch(() => null); if (o && o.length === 66) owner = "0x" + o.slice(26); }
+    items.push(["ok", "Source code verified"]);
+    if (!risky.length) items.push(["ok", extra.length ? "No mint, pause, blocklist or fee functions" : "Plain token: no admin functions"]);
+    else if (owner && BURN.has(lc(owner))) items.push(["ok", `Admin functions (${risky.slice(0, 3).join(", ")}${risky.length > 3 ? "…" : ""}), but ownership renounced`]);
+    else items.push(["warn", `Owner can call: ${risky.slice(0, 4).join(", ")}${risky.length > 4 ? "…" : ""}`]);
+  }
+  // Transfer tax settings
+  const NO_TAX = new Set(["0xb7a1e198767bf0fd4c1c3805b9757369e1c3f416", "0x17aee3eeda0d12e3a6a9a6078d028b88f9c91752", "0xd95c548b144682f4ef49728944505d8506861b1b"]);
+  if (!NO_TAX.has(a) && !kitchen) {
+    const G = ["taxFee", "_taxFee", "buyTax", "sellTax", "_buyTax", "_sellTax", "buyFee", "sellFee", "transferTax", "transferFee", "totalFees", "buyTotalFees", "sellTotalFees", "_liquidityFee", "liquidityFee", "marketingFee", "taxRate", "feePercent"];
+    const { Interface } = await import("ethers");
+    const ti = new Interface(G.map((n) => `function ${n}() view returns (uint256)`));
+    const r = await batch(G.map((n) => ({ method: "eth_call", params: [{ to: a, data: ti.encodeFunctionData(n) }, "latest"] }))).catch(() => null);
+    if (!r) items.push(["na", "Transfer tax: couldn't check"]);
+    else { const hit = G.find((n, i) => r[i] && r[i].length === 66 && BigInt(r[i]) > 0n && BigInt(r[i]) < 10n ** 6n); items.push(hit ? ["bad", `Transfer tax setting found (${hit}): you may get less than quoted, and selling through Reef can fail`] : ["ok", "Transfer tax 0% (no fee settings found)"]); }
+  } else items.push(["ok", "Transfer tax 0%"]);
+  // LP lock
+  if (pool && pool.token) {
+    const pct = Number(pool.lpLockedOrBurnedPct || 0);
+    const until = (pool.lpHolders || []).map((h) => Number(h.until || 0)).filter((d) => d > Date.now() / 1000).sort((x, y) => x - y)[0];
+    const day = until ? new Date(until * 1000).toISOString().slice(0, 10) : "";
+    const p = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
+    items.push(pct >= 50 ? ["ok", `LP ${p}% locked or burned${day ? `, first unlock ${day}` : ""}`] : pct > 0 ? ["warn", `Only ${p}% of the LP locked or burned: the rest can be pulled`] : ["bad", "LP not locked: the liquidity can be removed at any time"]);
+    items.push(["info", `Reef pool: ${fmtNum(Number(pool.liquidityBDAG), 2)} BDAG liquidity, 24h volume ${pool.volume24hBDAG != null ? fmtNum(Number(pool.volume24hBDAG), 2) : "?"} BDAG`]);
+  } else if (pool === null) items.push(["na", "No BDAG pool on Reef, so no LP lock to check"]);
+  else items.push(["na", "LP lock: couldn't check just now"]);
+  const summary = items.some((x) => x[0] === "bad") ? "bad" : items.some((x) => x[0] === "warn") ? "caution" : "ok";
+  return { token: t.symbol, address: a, summary, checks: items.map(([status, text]) => ({ status, text })), full_report: `https://reefdex.fyi/pairs/?token=${a}`, explorer: `${EXPLORER}/token/${a}`,
+    note: "Automated checks only: they can miss things. Not a security audit and not advice." };
+}
+
+async function nodalRoute({ from, to, amount }) {
+  const [tin, tout] = await Promise.all([resolveToken(from), resolveToken(to)]);
+  if (tin.address === tout.address) throw new Error("from and to are the same token");
+  const amt = toUnits(amount, tin.decimals);
+  const paths = [[tin.address, tout.address]];
+  if (tin.address !== ADDR.WBDAG && tout.address !== ADDR.WBDAG) paths.push([tin.address, ADDR.WBDAG, tout.address]);
+  const res = await batch([ethCall(ADDR.NODAL, IF.nodal, "feeBps"), ethCall(ADDR.NODAL, IF.nodal, "paused"), ...paths.map((p) => ethCall(ADDR.NODAL, IF.nodal, "quoteAll", [amt, p]))]);
+  const feeBps = Number(decode(IF.nodal, "feeBps", res[0])?.[0] ?? 0), paused = decode(IF.nodal, "paused", res[1])?.[0] ?? null;
+  const quotes = [];
+  paths.forEach((p, i) => { const q = decode(IF.nodal, "quoteAll", res[2 + i]); if (!q) return; q.ids.forEach((id, k) => { if (q.netOuts[k] > 0n) quotes.push({ id, path: p, gross: q.grossOuts[k], fee: q.fees[k], net: q.netOuts[k] }); }); });
+  if (!quotes.length) return { found: false, message: `No exchange on Nodal can route ${tin.symbol} → ${tout.symbol} for that amount.`, nodal: linkSwap("nodal", tin.ref, tout.ref, plain(amt, tin.decimals)) };
+  const ids = [...new Set(quotes.map((q) => q.id))];
+  const names = await batch(ids.map((id) => ethCall(ADDR.NODAL, IF.nodal, "sources", [id])));
+  const nameOf = new Map(ids.map((id, i) => [id, decode(IF.nodal, "sources", names[i])?.name || id.slice(0, 10)]));
+  quotes.sort((a, b) => (b.net > a.net ? 1 : b.net < a.net ? -1 : 0));
+  const best = quotes[0];
+  return { best: { exchange: nameOf.get(best.id), route: best.path.length === 3 ? `${tin.symbol} → WBDAG → ${tout.symbol}` : `${tin.symbol} → ${tout.symbol}`, you_get: `${fromUnits(best.net, tout.decimals)} ${tout.symbol}` },
+    all_routes: quotes.map((q) => ({ exchange: nameOf.get(q.id), hops: q.path.length - 1, you_get: `${fromUnits(q.net, tout.decimals)} ${tout.symbol}`, nodal_fee: `${fromUnits(q.fee, tout.decimals)} ${tout.symbol}` })),
+    you_pay: `${fromUnits(amt, tin.decimals)} ${tin.symbol}`, nodal_fee_bps: feeBps, router_paused: paused, open_in_nodal: linkSwap("nodal", tin.ref, tout.ref, plain(amt, tin.decimals)), note: NOTE };
+}
+
+async function handshakeOffers({ id, token, limit = 20, include_closed = false }) {
+  const [tot, fee, paused] = await batch([ethCall(ADDR.HANDSHAKE, IF.hs, "totalOffers"), ethCall(ADDR.HANDSHAKE, IF.hs, "feeBps"), ethCall(ADDR.HANDSHAKE, IF.hs, "paused")]);
+  const total = Number(decode(IF.hs, "totalOffers", tot)?.[0] ?? 0n);
+  const meta = { contract: ADDR.HANDSHAKE, version: "v4.1 (offers never hold funds; both sides settle in one transaction)", fee_bps: Number(decode(IF.hs, "feeBps", fee)?.[0] ?? 0), paused: decode(IF.hs, "paused", paused)?.[0] ?? null, total_offers: total };
+  if (id !== undefined && id !== null && id !== "") {
+    const n = Number(id); if (!Number.isInteger(n) || n < 1 || n > total) throw new Error(`offer id must be between 1 and ${total}`);
+    const [d] = await describeOffers(await hsOffers([n]));
+    return { ...meta, offer: d };
+  }
+  let tf = null; if (token) tf = (await resolveToken(token)).address;
+  const ids = []; for (let k = total; k >= 1 && ids.length < 300; k--) ids.push(k);
+  let list = (await hsOffers(ids)).filter(({ o }) => (include_closed || Number(o.status) === 1) && (!tf || lc(o.token) === tf));
+  list = list.slice(0, Math.max(1, Math.min(50, Number(limit) || 20)));
+  const offers = (await describeOffers(list)).filter((d) => include_closed || d.status === "Open");
+  return { ...meta, showing: offers.length, offers, note: "Most recent first. maker_still_funded_and_approved=false means the maker no longer holds or has approved their side, so a fill would fail." };
+}
+
+async function chainStatus() {
+  const hs = await rpcHeights(5000);
+  const top = Math.max(...hs.map((x) => x.height ?? -1));
+  let age = null, ts = null;
+  if (top > 0) { const b = await one("eth_getBlockByNumber", ["0x" + top.toString(16), false]).catch(() => null); if (b) { ts = Number(BigInt(b.timestamp)); age = Math.round(Date.now() / 1000 - ts); } }
+  const gp = await one("eth_gasPrice", []).catch(() => null);
+  const state = top < 0 ? "down" : age !== null && age > 180 ? "stalled" : hs.filter((x) => x.height !== null).length < 2 ? "degraded" : "ok";
+  return { chain: "BlockDAG chain 1404 (community side)", status: state, latest_block: top > 0 ? top : null, latest_block_time: ts ? new Date(ts * 1000).toISOString() : null, seconds_since_last_block: age,
+    gas_price_gwei: gp ? round(Number(BigInt(gp)) / 1e9, 6) : null,
+    rpcs: hs.map((x) => ({ url: x.url, answering: x.height !== null, behind_by_blocks: x.height !== null && top > 0 ? top - x.height : null, ms: x.ms })),
+    advice: state === "stalled" ? "No new block for a few minutes: transactions will wait. Better not to trade until blocks resume." : state === "down" ? "No public node is answering." : state === "degraded" ? "Only one node is answering; results may be stale." : "Chain looks healthy." };
+}
+
+async function prepare({ action, from, to, amount, token, offer_id }) {
+  const gp = await one("eth_gasPrice", []).catch(() => null);
+  const gas = (k) => (gp ? `about ${fmtNum((Number(BigInt(gp)) * GAS_UNITS[k]) / 1e18, 8)} BDAG in gas` : "gas: tiny on chain 1404");
+  const sign = "Nothing is signed or sent: the link opens the app with the form filled in. Check it, then confirm in your own wallet.";
+  switch (action) {
+    case "swap": case "nodal_swap": {
+      const [tin, tout] = await Promise.all([resolveToken(from), resolveToken(to)]);
+      if (amount !== undefined) toUnits(amount, tin.decimals);
+      const site = action === "swap" ? "reef" : "nodal";
+      return { action, url: linkSwap(site, tin.ref, tout.ref, amount), steps: [`Open the link (${site === "reef" ? "Reef" : "Nodal"}) and connect your wallet on chain 1404`, ...(tin.native ? [] : [`Approve ${tin.symbol} for the exact amount if asked`]), "Check the quote, price impact and minimum received", "Confirm the swap in your wallet"], estimated_cost: gas(action), safety: sign };
+    }
+    case "add_liquidity": {
+      const t = await resolveToken(token); if (t.native) throw new Error("token is the non-BDAG side of the pool, e.g. REEF");
+      return { action, url: linkAddLiquidity(t.address), steps: ["Open the link: Reef's Add liquidity opens with BDAG and " + t.symbol + " filled in", "Enter one amount; Reef fills the other at the pool price", `Approve ${t.symbol} if asked, then confirm`], estimated_cost: gas("add_liquidity"), risk: "Providing liquidity can lose value against holding (impermanent loss).", safety: sign };
+    }
+    case "remove_liquidity": {
+      const t = token ? await resolveToken(token) : null;
+      return { action, url: linkPools(), steps: ["Open Reef's Pools tab and choose Remove", t ? `Pick the ${t.symbol} / BDAG pool` : "Pick the pool", "Choose how much (25 / 50 / 100%), approve the LP token if asked, then confirm"], estimated_cost: gas("remove_liquidity"), safety: sign };
+    }
+    case "fill_offer": {
+      const n = Number(offer_id); if (!Number.isInteger(n) || n < 1) throw new Error("offer_id must be a Handshake offer number");
+      const { offer } = await handshakeOffers({ id: n });
+      const warning = offer.status !== "Open" ? `This offer is ${offer.status}: it can't be filled.` : offer.maker_still_funded_and_approved === false ? "The maker no longer holds or has approved their side, so a fill would fail right now." : null;
+      return { action, offer, ...(warning ? { warning } : {}), url: linkOffer(n), steps: ["Open the link: Handshake shows this offer at the top", "Check both amounts and the maker", "Approve the token if you pay in a token, then press Fill and confirm"], estimated_cost: gas("fill_offer"), safety: sign };
+    }
+    case "create_offer":
+      return { action, url: linkHandshake(), steps: ["Open Handshake and connect your wallet", "Choose what you give and what you want, the amounts, and optionally a private taker and expiry", "Your side stays in your wallet (covered by an approval) until someone fills", "Share the offer link it gives you"], estimated_cost: gas("create_offer"), safety: sign };
+    case "lock": {
+      const t = token ? await resolveToken(token).catch(() => null) : null;
+      const addr = t && !t.native ? t.address : isAddr(token) ? lc(token) : null;
+      return { action, url: linkLock(addr), steps: ["Open Reef Lock", "Pick the LP or token and the amount", "Choose an unlock date (30 days to 10 years); the lock can be extended but never shortened", "Approve, then confirm"], estimated_cost: gas("lock"), safety: sign };
+    }
+    default: throw new Error("action must be one of: swap, nodal_swap, add_liquidity, remove_liquidity, fill_offer, create_offer, lock");
+  }
+}
+
+// ---------- tool list ----------
+const tokenProp = (d) => ({ type: "string", description: d + ": BDAG, a symbol with a Reef pool (e.g. REEF, NOCAP), or a 0x token address" });
+const RO = { readOnlyHint: true, openWorldHint: true };
+export const TOOLS = [
+  { name: "reef_quote", description: "Live swap quote on Reef DEX (BlockDAG chain 1404): amount out, minimum at 0.5% slippage, price impact and the route (direct or through WBDAG), plus a link that opens Reef with the trade filled in. Nothing is traded.",
+    inputSchema: { type: "object", properties: { from: tokenProp("Token you pay"), to: tokenProp("Token you get"), amount: { type: "string", description: "Amount of `from`, as a decimal, e.g. 1000" } }, required: ["from", "to", "amount"] }, annotations: RO, run: reefQuote },
+  { name: "reef_top_pools", description: "What's on Reef right now: BDAG pools ranked by liquidity, 24h volume or 24h price change, with price, LP lock % and a swap link.",
+    inputSchema: { type: "object", properties: { sort: { type: "string", enum: ["liquidity", "volume", "change"], description: "Rank by (default liquidity)" }, limit: { type: "integer", minimum: 1, maximum: 50, description: "How many (default 10)" } } }, annotations: RO, run: topPools },
+  { name: "reef_pool_depth", description: "How deep a token's BDAG pool on Reef is: reserves, price, and how big a trade moves the price by 1%, 2%, 5% and 10% in each direction.",
+    inputSchema: { type: "object", properties: { token: tokenProp("The pool's token") }, required: ["token"] }, annotations: RO, run: poolDepth },
+  { name: "reef_positions", description: "Everything a wallet holds across Reef, Nodal's chain and Handshake in one call: BDAG and token balances, Reef liquidity positions (share and underlying amounts), open Handshake offers (made by it or waiting for it), and Reef Lock locks.",
+    inputSchema: { type: "object", properties: { address: { type: "string", description: "Wallet address on chain 1404, 0x…" } }, required: ["address"] }, annotations: RO, run: positions },
+  { name: "reef_token_safety", description: "Pre-trade safety checks on a chain-1404 token (the same ones Reef and Nodal run before swapping): verified code or made by The Kitchen, owner powers (mint, pause, blocklist, fees), transfer tax, and how much of its Reef LP is locked or burned.",
+    inputSchema: { type: "object", properties: { token: tokenProp("Token to check") }, required: ["token"] }, annotations: RO, run: tokenSafety },
+  { name: "nodal_route", description: "Best route for a swap across every exchange Nodal aggregates on chain 1404 (Reef and others), ranked by what you'd receive after Nodal's fee, with a link that opens Nodal filled in.",
+    inputSchema: { type: "object", properties: { from: tokenProp("Token you pay"), to: tokenProp("Token you get"), amount: { type: "string", description: "Amount of `from`, decimal" } }, required: ["from", "to", "amount"] }, annotations: RO, run: nodalRoute },
+  { name: "handshake_offers", description: "Handshake OTC offers on chain 1404 (v4.1: fixed-price, peer-to-peer, both sides settle in one transaction, funds never held). List open offers (optionally for one token) or get one offer by id, with a fill link.",
+    inputSchema: { type: "object", properties: { id: { type: "integer", description: "One offer by number (optional)" }, token: tokenProp("Only offers for this token (optional)"), limit: { type: "integer", minimum: 1, maximum: 50 }, include_closed: { type: "boolean", description: "Also show filled, cancelled and expired offers" } } }, annotations: RO, run: handshakeOffers },
+  { name: "chain_status", description: "Is BlockDAG chain 1404 (community side) healthy right now? Latest block and how long ago it was made, which public nodes answer and how far behind each is, and the gas price. Check this before acting if anything looks stuck.",
+    inputSchema: { type: "object", properties: {} }, annotations: RO, run: chainStatus },
+  { name: "reef_prepare", description: "Prepare an action as a link that opens Reef, Nodal or Handshake with everything filled in, plus the steps and a rough gas cost. Actions: swap (Reef), nodal_swap, add_liquidity, remove_liquidity, fill_offer (Handshake), create_offer (Handshake), lock (Reef Lock). Never signs or sends: the person confirms in their own wallet.",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["swap", "nodal_swap", "add_liquidity", "remove_liquidity", "fill_offer", "create_offer", "lock"] }, from: tokenProp("swap: token you pay"), to: tokenProp("swap: token you get"), amount: { type: "string", description: "swap: amount of `from`" }, token: tokenProp("add/remove liquidity or lock: the token (or LP address for lock)"), offer_id: { type: "integer", description: "fill_offer: Handshake offer number" } }, required: ["action"] },
+    annotations: { readOnlyHint: true, openWorldHint: false }, run: prepare },
+];
