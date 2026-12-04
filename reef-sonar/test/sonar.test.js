@@ -1,0 +1,133 @@
+// Reef Sonar tests. Run: npm test (from reef-sonar/). Chain 1404, Reef's API, Telegram and Discord are all mocked.
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as A from "../src/alerts.js";
+import { run, str } from "../src/index.js";
+
+const POOL = { pair: "0xpair", token: "0xtok", symbol: "SHARK", decimals: 18 };
+
+test("liquidity pulled: both sides down 50%+, once an hour", () => {
+  const cool = {};
+  const a = A.poolAlarm(POOL, { bdag: 100_000, token: 1e9, price: 1e-4 }, { bdag: 20_000, token: 2e8, price: 1e-4 }, cool, 1000);
+  assert.equal(a.kind, "rug"); assert.match(a.title, /Liquidity pulled: SHARK/); assert.match(a.lines[0], /80%/);
+  assert.equal(A.poolAlarm(POOL, { bdag: 20_000, token: 2e8, price: 1e-4 }, { bdag: 5_000, token: 5e7, price: 1e-4 }, cool, 1500), null, "cooldown");
+});
+
+test("a big sell is a price crash, not liquidity pulled", () => {
+  const a = A.poolAlarm(POOL, { bdag: 100_000, token: 1e9, price: 1e-4 }, { bdag: 70_000, token: 1.43e9, price: 0.49e-4 }, {}, 1000);
+  assert.match(a.title, /Price crash: SHARK down 51%/);
+});
+
+test("small moves and dust pools stay quiet", () => {
+  assert.equal(A.poolAlarm(POOL, { bdag: 100_000, token: 1e9, price: 1e-4 }, { bdag: 95_000, token: 1.05e9, price: 0.9e-4 }, {}, 1), null);
+  assert.equal(A.poolAlarm(POOL, { bdag: 2_000, token: 1e9, price: 1e-4 }, { bdag: 0, token: 0, price: 0 }, {}, 1), null);
+});
+
+test("big swaps: 5% of the pool (min 10k BDAG) or 250k BDAG", () => {
+  assert.equal(A.bigSwap(POOL, { bdagIn: 9_000, bdagOut: 0, tokIn: 0, tokOut: 1 }, 50_000, "0xt"), null, "under the 10k floor");
+  const buy = A.bigSwap(POOL, { bdagIn: 12_000, bdagOut: 0, tokIn: 0, tokOut: 1e8 }, 100_000, "0xt");
+  assert.match(buy.title, /Big buy: 100M SHARK/); assert.match(buy.lines[1], /12% of the pool/);
+  const sell = A.bigSwap(POOL, { bdagIn: 0, bdagOut: 300_000, tokIn: 5e9, tokOut: 0 }, 60_000_000, "0xt");
+  assert.match(sell.title, /Big sell/);
+  assert.equal(A.bigSwap(POOL, { bdagIn: 20_000, bdagOut: 0, tokIn: 0, tokOut: 1 }, 60_000_000, "0xt"), null, "tiny share of a deep pool");
+});
+
+test("chain health: stalled after 5 minutes, then recovered", () => {
+  const st = {};
+  assert.equal(A.health(st, 100, 0), null);
+  assert.equal(A.health(st, 100, 200), null);
+  assert.match(A.health(st, null, 320).title, /stalled/);
+  assert.equal(A.health(st, null, 400), null, "said once");
+  assert.match(A.health(st, 101, 500).title, /again/);
+});
+
+test("Telegram text escapes and links; Discord embed", () => {
+  const a = A.kitchenLaunch({ token: "0xabc", creator: "0x1234567890abcdef1234567890abcdef12345678", name: "Fish <&> Chips", symbol: "FISH", supply: 1e9, poolBDAG: 50_000 }, "0xhash");
+  const t = A.telegramText(a);
+  assert.match(t, /^🍳 <b>New Kitchen launch: Fish &lt;&amp;&gt; Chips \(FISH\)<\/b>/);
+  assert.match(t, /<a href="https:\/\/reefdex.fyi\/\?from=bdag&amp;to=0xabc">Trade on Reef<\/a>/);
+  const e = A.discordEmbed(a);
+  assert.equal(e.color, 0xe8a33d); assert.match(e.description, /\[Transaction\]\(https:\/\/explorer/);
+});
+
+test("fmt", () => {
+  assert.equal(A.fmt(67654315), "67.65M"); assert.equal(A.fmt(12345.6), "12,346"); assert.equal(A.fmt(0.000748), "0.000748"); assert.equal(A.fmt(2.5), "2.5");
+});
+
+test("ABI string decoding", () => {
+  // two strings "Fish" and "FISH" as event data (offsets 0x40 and 0x80)
+  const w = (n) => BigInt(n).toString(16).padStart(64, "0"), s = (x) => w(x.length) + Buffer.from(x).toString("hex").padEnd(64, "0");
+  const data = "0x" + w(0x40) + w(0x80) + s("Fish") + s("FISH");
+  assert.equal(str(data, 0), "Fish"); assert.equal(str(data, 1), "FISH");
+});
+
+// ---------- one full run against a fake chain ----------
+const W = (n) => BigInt(n).toString(16).padStart(64, "0"), AW = (a) => a.toLowerCase().slice(2).padStart(64, "0");
+const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba", PAIR = "0x00000000000000000000000000000000000000aa", TOKEN = "0x00000000000000000000000000000000000000bb";
+const KITCHEN = "0xf30f5e4f46acae803815b82cfec5cd8fc77ef394";
+function fakeDb() {
+  const rows = new Map();
+  return { rows, prepare(sql) { const q = { v: null, bind(v) { q.v = v; return q; }, async run() { if (/INSERT/.test(sql)) rows.set("main", q.v); }, async first() { return rows.has("main") ? { v: rows.get("main") } : null; } }; return q; } };
+}
+function fakeNet(world) {
+  const posts = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const json = (o) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json" } });
+    if (u.startsWith("https://reefdex.fyi/api/v1/pairs")) return json({ pairs: [{ pair: PAIR, token: TOKEN, symbol: "SHARK", decimals: 18 }] });
+    if (u.startsWith("https://api.telegram.org/")) { posts.push({ to: "tg", body: JSON.parse(init.body) }); return json({ ok: true }); }
+    if (u.startsWith("https://discord.com/")) { posts.push({ to: "dc", body: JSON.parse(init.body) }); return new Response("{}"); }
+    if (!init.body) throw new Error("unexpected fetch " + u);
+    const body = JSON.parse(init.body);
+    const one = (c) => {
+      if (c.method === "eth_blockNumber") return "0x" + world.height.toString(16);
+      if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
+      const { to, data } = c.params[0];
+      if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
+      if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves
+      if (data.startsWith("0x75b99371")) return "0x" + W(32) + W(0);                       // locksForToken: none
+      if (data === "0x18160ddd") return "0x" + W(10n ** 24n);
+      return null;
+    };
+    return json(Array.isArray(body) ? body.map((c) => ({ jsonrpc: "2.0", id: c.id, result: one(c) })) : { jsonrpc: "2.0", id: 1, result: one(body) });
+  };
+  return posts;
+}
+
+test("full run: hello on first run, then a Kitchen launch, a big buy and liquidity pulled", async () => {
+  const env = { DB: fakeDb(), TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@reefsonar", DISCORD_WEBHOOKS: "https://discord.com/api/webhooks/123/abc" };
+  const e18 = 10n ** 18n;
+  const world = { height: 1000, rB: 100_000n * e18, rT: 1_000_000_000n * e18, events: [], swaps: [] };
+  let posts = fakeNet(world);
+  let r = await run(env, 10_000);
+  assert.deepEqual(r.errors, []);
+  assert.equal(posts.length, 2, "hello to Telegram and Discord");
+  assert.match(posts[0].body.text, /Reef Sonar is now posting here/);
+
+  // next minute: a Kitchen launch, a 20k BDAG buy, and the pool drained
+  const s = (x) => W(x.length) + Buffer.from(x).toString("hex").padEnd(64, "0");
+  world.height = 1120;
+  world.events = [{ address: KITCHEN, blockNumber: "0x450", logIndex: "0x0", transactionHash: "0xlaunch",
+    topics: ["0xff17228b7fc0a2d4e3c5db5c9a3e02116175958aa8574b161e386d21d3aa6a7e", "0x" + AW("0x" + "c".repeat(40)), "0x" + AW("0x" + "d".repeat(40)), "0x" + AW("0x" + "e".repeat(40))],
+    data: "0x" + W(0xa0) + W(0xe0) + W(10n ** 27n) + W(0) + W(50_000n * e18) + s("Fish") + s("FISH") }];
+  world.swaps = [{ address: PAIR, blockNumber: "0x451", logIndex: "0x1", transactionHash: "0xswap",
+    topics: ["0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"], data: "0x" + W(20_000n * e18) + W(0) + W(0) + W(150_000_000n * e18) }];
+  world.rB = 10_000n * e18; world.rT = 100_000_000n * e18;
+  posts = fakeNet(world);
+  r = await run(env, 10_060);
+  assert.deepEqual(r.errors, []);
+  const tg = posts.filter((p) => p.to === "tg").map((p) => p.body.text).join("\n");
+  assert.match(tg, /Liquidity pulled: SHARK\/BDAG/);
+  assert.match(tg, /New Kitchen launch: Fish \(FISH\)/);
+  assert.match(tg, /Big buy: 150M SHARK/);
+  const dc = posts.find((p) => p.to === "dc").body;
+  assert.equal(dc.username, "Reef Sonar"); assert.equal(dc.embeds.length, 3);
+});
+
+test("decodes a real TokenServed log from chain 1404 (S2Rtokens, Kitchen v2)", async () => {
+  const { words, big, units } = await import("../src/index.js");
+  const data = "0x00000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e000000000000000000000000000000000000000000000d3c21bcecceda10000000000000000000000000000000000000000000000000069e10de76676d080000000000000000000000000000000000000000000000000d3c21bcecceda1000000000000000000000000000000000000000000000000000000000000000000000c73747564696f32726f636b7300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009533252746f6b656e730000000000000000000000000000000000000000000000";
+  const w = words(data);
+  assert.equal(str(data, 0), "studio2rocks"); assert.equal(str(data, 1), "S2Rtokens");
+  assert.equal(units(big(w[2]), 18), 1_000_000); assert.equal(units(big(w[4]), 18), 1_000_000);
+});

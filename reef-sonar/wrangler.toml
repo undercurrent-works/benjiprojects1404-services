@@ -1,0 +1,14 @@
+name = "reef-sonar"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# Reads chain 1404 every minute and posts alerts.
+[triggers]
+crons = ["* * * * *"]
+
+# Create once with:  npx wrangler d1 create reef-sonar   then paste the database_id it prints here.
+[[d1_databases]]
+binding = "DB"
+database_name = "reef-sonar"
+database_id = "PASTE_DATABASE_ID_HERE"

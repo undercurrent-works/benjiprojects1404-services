@@ -1,0 +1,286 @@
+// Reef Sonar: alerts for BlockDAG chain 1404 (community side), posted to Telegram and Discord.
+// Every minute it reads the chain and posts: rug signals on Reef pools (price crash, liquidity pulled), new Reef pools
+// and Kitchen launches, big swaps, Handshake offers made and filled, Reef Lock locks, unlock warnings and withdrawals,
+// and chain stalls. Read-only: no keys, nothing signed or sent on-chain. State is one row in D1.
+//
+// Secrets (npx wrangler secret put …):
+//   TELEGRAM_BOT_TOKEN  from @BotFather
+//   TELEGRAM_CHAT_ID    the channel, e.g. @reefsonar (the bot must be an admin of it)
+//   DISCORD_WEBHOOKS    one or more Discord webhook URLs, comma-separated (each server's admin makes one)
+import * as A from "./alerts.js";
+
+const VERSION = "0.1.0";
+const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
+const API = "https://reefdex.fyi/api/v1";
+const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
+const FACTORY = "0x9603042044b6b1a1637c508f731ba01219142239";
+const KITCHENS = ["0xf30f5e4f46acae803815b82cfec5cd8fc77ef394", "0x0e331686ee029efaffc3a5cfda0ee3c7006f8a98"];
+const HANDSHAKE = "0xdf55ac60f6436cd06b221b4fd7252990efc5c040";
+const LOCK = "0xd999d2e6efc1d30143e23c3cc736adedff95c2a1";
+const T = {
+  PairCreated: "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9",
+  Swap: "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822",
+  TokenServed: "0xff17228b7fc0a2d4e3c5db5c9a3e02116175958aa8574b161e386d21d3aa6a7e",
+  OfferCreated: "0x78aafe8103d6a38623bcbbd50b0c559915c7ffe513d6ce81ef0d15ced8855ebd",
+  OfferFilled: "0xd5f3552d5f96296cf317f1ff0718c8430d2e840d3f949d1605e153e8f583a958",
+  Locked: "0x8304b8c1ad220f367b10eb7062c3c2e5d5568a59cad020b216ff3d168766af17",
+  Withdrawn: "0xcf7d23a3cbe4e8b36ff82fd1b05b1b17373dc7804b4ebbd6e2356716ef202372",
+};
+const SEL = { getOffer: "0x4579268a", getLock: "0xd68f4dd1", locksForToken: "0x75b99371", token0: "0x0dfe1681", getReserves: "0x0902f1ac",
+  totalSupply: "0x18160ddd", symbol: "0x95d89b41", decimals: "0x313ce567" };
+const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5 s a block)
+const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
+const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
+
+// ---------- ABI words (no library: every value here is a fixed-size word or a simple string) ----------
+export const words = (hex) => { const h = (hex || "0x").slice(2); const out = []; for (let i = 0; i + 64 <= h.length; i += 64) out.push(h.slice(i, i + 64)); return out; };
+export const big = (w) => BigInt("0x" + (w || "0"));
+export const addr = (w) => "0x" + w.slice(24).toLowerCase();
+export const units = (v, dec) => Number(v) / 10 ** dec;
+export function str(hex, i = 0) { // the i-th word of hex is an offset to a string
+  const h = hex.slice(2), off = Number(big(h.slice(i * 64, i * 64 + 64))) * 2, len = Number(big(h.slice(off, off + 64))) * 2;
+  const bytes = h.slice(off + 64, off + 64 + len); let s = "";
+  try { s = new TextDecoder().decode(Uint8Array.from(bytes.match(/../g) || [], (b) => parseInt(b, 16))); } catch {}
+  return s.replace(/[\u0000-\u001f]/g, "").trim();
+}
+const word = (n) => BigInt(n).toString(16).padStart(64, "0");
+const addrWord = (a) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+
+// ---------- RPC: the freshest public node first ----------
+async function post(url, body, ms = 10000) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  return r.json();
+}
+async function heights() {
+  return Promise.all(RPCS.map(async (url) => { try { const j = await post(url, { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }, 4000); return { url, h: j.result ? Number(BigInt(j.result)) : null }; } catch { return { url, h: null }; } }));
+}
+let nodes = RPCS;
+async function rpc(calls) {
+  if (!calls.length) return [];
+  let last;
+  for (const url of nodes) {
+    try {
+      const out = [];
+      for (let i = 0; i < calls.length; i += 80) {
+        const j = await post(url, calls.slice(i, i + 80).map((c, id) => ({ jsonrpc: "2.0", id, ...c })));
+        if (!Array.isArray(j)) throw new Error("bad batch reply");
+        const res = []; for (const x of j) res[x.id] = x.error ? null : x.result; out.push(...res);
+      }
+      return out;
+    } catch (e) { last = e; }
+  }
+  throw new Error("no 1404 node answered: " + (last && last.message));
+}
+const call = (to, data) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
+const logs = (filter) => ({ method: "eth_getLogs", params: [filter] });
+
+// ---------- state: one JSON row in D1 ----------
+async function load(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT NOT NULL)").run();
+  const r = await env.DB.prepare("SELECT v FROM state WHERE k = 'main'").first();
+  return r ? JSON.parse(r.v) : {};
+}
+const save = (env, st) => env.DB.prepare("INSERT INTO state (k, v) VALUES ('main', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run();
+
+// ---------- the minute ----------
+export async function run(env, now = Math.floor(Date.now() / 1000)) {
+  const st = await load(env);
+  st.health = st.health || {}; st.pools = st.pools || {}; st.cool = st.cool || {}; st.locks = st.locks || {}; st.tokens = st.tokens || {};
+  const out = [], errors = [];
+  const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(name + ": " + (e && e.message || e)); } };
+
+  // 1. chain health and the freshest nodes
+  const hs = await heights();
+  const top = Math.max(...hs.map((x) => x.h ?? -1));
+  if (top >= 0) nodes = hs.filter((x) => x.h !== null && x.h >= top - 20).sort((a, b) => b.h - a.h).map((x) => x.url);
+  const ha = A.health(st.health, top >= 0 ? top : null, now); if (ha) out.push(ha);
+
+  if (top >= 0) {
+    // 2. the pool list (Reef's API, refreshed every 10 minutes), with which side is BDAG
+    await step("pools", async () => {
+      if (st.pairs && now - (st.pairsAt || 0) < 600) return;
+      const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      const list = (await r.json()).pairs || [];
+      const t0 = await rpc(list.map((p) => call(p.pair, SEL.token0)));
+      st.pairs = list.map((p, i) => ({ pair: p.pair.toLowerCase(), token: p.token.toLowerCase(), symbol: p.symbol || "?", decimals: p.decimals ?? 18,
+        bdagIs0: t0[i] ? addr(words(t0[i])[0]) === WBDAG : p.token.toLowerCase() > WBDAG }));
+      for (const p of st.pairs) st.tokens[p.token] = { symbol: p.symbol, decimals: p.decimals };
+      st.pairsAt = now;
+    });
+    const pairs = st.pairs || [], byPair = Object.fromEntries(pairs.map((p) => [p.pair, p]));
+    const before = { ...st.pools };
+
+    // 3. reserves: liquidity pulled, price crash
+    await step("reserves", async () => {
+      const rs = await rpc(pairs.map((p) => call(p.pair, SEL.getReserves)));
+      pairs.forEach((p, i) => {
+        const w = words(rs[i]); if (w.length < 2) return;
+        const r0 = big(w[0]), r1 = big(w[1]);
+        const bdag = units(p.bdagIs0 ? r0 : r1, 18), token = units(p.bdagIs0 ? r1 : r0, p.decimals);
+        const now_ = { bdag, token, price: token > 0 ? bdag / token : 0 };
+        const a = A.poolAlarm(p, st.pools[p.pair], now_, st.cool, now); if (a) out.push(a);
+        st.pools[p.pair] = now_;
+      });
+    });
+
+    // 4. events since the last run
+    await step("events", async () => {
+      if (!st.lastBlock) { st.lastBlock = top; return; } // first run: start from now, nothing old
+      let from = st.lastBlock + 1;
+      if (top - from > MAX_BEHIND) { errors.push(`skipped ${top - MAX_BEHIND - from} blocks after a gap`); from = top - MAX_BEHIND; }
+      const found = [];
+      for (let a = from; a <= top; a += MAX_SPAN) {
+        const b = Math.min(top, a + MAX_SPAN - 1), range = { fromBlock: "0x" + a.toString(16), toBlock: "0x" + b.toString(16) };
+        const [mine, swaps] = await rpc([logs({ ...range, address: [FACTORY, ...KITCHENS, HANDSHAKE, LOCK] }),
+          ...(pairs.length ? [logs({ ...range, address: pairs.map((p) => p.pair), topics: [T.Swap] })] : [])]);
+        if (!mine || (pairs.length && !swaps)) throw new Error("eth_getLogs failed for blocks " + a + "-" + b);
+        found.push(...mine, ...(swaps || []));
+      }
+      found.sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
+      out.push(...await eventsToAlerts(found, byPair, before, st, now));
+      st.lastBlock = top;
+    });
+
+    // 5. Reef Lock: refresh the list hourly, then warn a day before each unlock
+    await step("locks", async () => {
+      if (now - (st.locksAt || 0) >= 3600) { await refreshLocks(st, pairs, now); st.locksAt = now; }
+      for (const [id, l] of Object.entries(st.locks)) {
+        if (l.unlockTime <= now) { delete st.locks[id]; continue; }
+        if (!l.warned && l.unlockTime - now <= A.RULES.UNLOCK_WARN_S) { l.warned = true; out.push(A.unlockSoon({ id, ...l }, now)); }
+      }
+    });
+  }
+
+  // 6. post (and say hello to any new destination)
+  const dests = destinations(env), sig = dests.map((d) => d.key).join("|");
+  if (sig && sig !== st.dests) {
+    out.unshift({ kind: "chain", emoji: "🔊", title: "Reef Sonar is now posting here", lines: ["Alerts for BlockDAG chain 1404: rug signals on Reef pools, new pools and Kitchen launches, big swaps, Handshake offers, Reef Lock and chain health.", "Read-only: Reef Sonar never asks you to sign anything."] });
+    st.dests = sig;
+  }
+  const posted = await deliver(dests, out.slice(0, MAX_PER_RUN), errors);
+  st.lastRun = { at: now, alerts: out.length, posted, errors };
+  await save(env, st);
+  return st.lastRun;
+}
+
+async function eventsToAlerts(found, byPair, before, st, now) {
+  const out = [], served = new Set();
+  const meta = async (token) => {
+    token = token.toLowerCase();
+    if (st.tokens[token]) return st.tokens[token];
+    const [s, d] = await rpc([call(token, SEL.symbol), call(token, SEL.decimals)]);
+    let symbol = "?"; try { symbol = s && s.length > 130 ? str(s) || "?" : "?"; } catch {}
+    const m = { symbol: symbol.slice(0, 20), decimals: d ? Number(big(words(d)[0])) : 18 };
+    st.tokens[token] = m; return m;
+  };
+  const lockLabel = async (token, amount) => {
+    const p = byPair[token.toLowerCase()];
+    if (p) { const [ts] = await rpc([call(p.pair, SEL.totalSupply)]); const sup = ts ? big(words(ts)[0]) : 0n; return { label: `${p.symbol}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18) }; }
+    const m = await meta(token); return { label: m.symbol, pctOfLp: null, amount: units(amount, m.decimals) };
+  };
+  for (const l of found) {
+    const t0 = l.topics[0], at = (l.address || "").toLowerCase(), w = words(l.data), tx = l.transactionHash;
+    try {
+      if (t0 === T.TokenServed && KITCHENS.includes(at)) {
+        const token = addr(l.topics[1].slice(2)), creator = addr(l.topics[2].slice(2)), pair = addr(l.topics[3].slice(2));
+        served.add(pair);
+        out.push(A.kitchenLaunch({ token, creator, name: str(l.data, 0).slice(0, 40), symbol: str(l.data, 1).slice(0, 20), supply: units(big(w[2]), 18), poolBDAG: units(big(w[4]), 18) }, tx));
+      } else if (t0 === T.PairCreated && at === FACTORY) {
+        const a = addr(l.topics[1].slice(2)), b = addr(l.topics[2].slice(2)), pair = addr(w[0]);
+        if (served.has(pair)) continue;
+        const token = a === WBDAG ? b : a, m = await meta(token);
+        out.push(A.newPool({ token, symbol: a === WBDAG || b === WBDAG ? m.symbol : `${m.symbol}/${(await meta(b)).symbol}` }, tx));
+        st.pairsAt = 0; // pick the new pool up on the next run
+      } else if (t0 === T.Swap && byPair[at]) {
+        const p = byPair[at], [a0, a1, o0, o1] = w.slice(0, 4).map(big);
+        const [bIn, bOut, tIn, tOut] = p.bdagIs0 ? [a0, o0, a1, o1] : [a1, o1, a0, o0];
+        const a = A.bigSwap(p, { bdagIn: units(bIn, 18), bdagOut: units(bOut, 18), tokIn: units(tIn, p.decimals), tokOut: units(tOut, p.decimals) }, (before[at] || {}).bdag || 0, tx);
+        if (a) out.push(a);
+      } else if (t0 === T.OfferCreated && at === HANDSHAKE) {
+        const id = Number(big(l.topics[1].slice(2))), taker = addr(l.topics[3].slice(2)), token = addr(w[0]), m = await meta(token);
+        out.push(A.offerCreated({ id, makerGivesNative: big(w[3]) === 1n, bdag: units(big(w[1]), 18), tok: units(big(w[2]), m.decimals), symbol: m.symbol, private: !/^0x0{40}$/.test(taker) }));
+      } else if (t0 === T.OfferFilled && at === HANDSHAKE) {
+        const id = Number(big(l.topics[1].slice(2)));
+        const [o] = await rpc([call(HANDSHAKE, SEL.getOffer + word(id))]); const ow = words(o);
+        const m = ow.length >= 6 ? await meta(addr(ow[2])) : null;
+        out.push(A.offerFilled({ id, bdag: m ? units(big(ow[3]), 18) : 0, tok: m ? units(big(ow[4]), m.decimals) : 0, symbol: m && m.symbol }, tx));
+      } else if (t0 === T.Locked && at === LOCK) {
+        const id = Number(big(l.topics[1].slice(2))), token = addr(l.topics[2].slice(2)), amount = big(w[0]), unlockTime = Number(big(w[1]));
+        const lab = await lockLabel(token, amount);
+        st.locks[id] = { ...lab, unlockTime, warned: unlockTime - now <= A.RULES.UNLOCK_WARN_S };
+        out.push(A.lockCreated({ id, ...lab, unlockTime }, tx));
+      } else if (t0 === T.Withdrawn && at === LOCK) {
+        const id = Number(big(l.topics[1].slice(2)));
+        const [g] = await rpc([call(LOCK, SEL.getLock + word(id))]); const gw = words(g);
+        const lab = gw.length >= 3 ? await lockLabel(addr(gw[0]), big(gw[2])) : { label: "lock #" + id, pctOfLp: null, amount: units(big(w[0]), 18) };
+        delete st.locks[id];
+        out.push(A.lockWithdrawn({ id, ...lab }, tx));
+      }
+    } catch (e) { /* one odd log never stops the rest */ }
+  }
+  return out;
+}
+
+async function refreshLocks(st, pairs, now) {
+  const lists = await rpc(pairs.map((p) => call(LOCK, SEL.locksForToken + addrWord(p.pair))));
+  const ids = [];
+  pairs.forEach((p, i) => { const w = words(lists[i]); const n = w.length >= 2 ? Number(big(w[1])) : 0; for (let k = 0; k < n && k < 200; k++) ids.push([p, Number(big(w[2 + k]))]); });
+  const [locks, sups] = await Promise.all([rpc(ids.map(([, id]) => call(LOCK, SEL.getLock + word(id)))), rpc(pairs.map((p) => call(p.pair, SEL.totalSupply)))]);
+  const supply = Object.fromEntries(pairs.map((p, i) => [p.pair, sups[i] ? big(words(sups[i])[0]) : 0n]));
+  const fresh = {};
+  ids.forEach(([p, id], i) => {
+    const w = words(locks[i]); if (w.length < 6) return;
+    const amount = big(w[2]), unlockTime = Number(big(w[4])), withdrawn = big(w[5]) === 1n;
+    if (withdrawn || unlockTime <= now) return;
+    const sup = supply[p.pair];
+    fresh[id] = { label: `${p.symbol}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18), unlockTime,
+      warned: st.locks[id] ? !!st.locks[id].warned : unlockTime - now <= A.RULES.UNLOCK_WARN_S && !!st.locksAt };
+  });
+  st.locks = fresh;
+}
+
+// ---------- delivery ----------
+function destinations(env) {
+  const d = [];
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) d.push({ type: "telegram", key: "tg:" + env.TELEGRAM_CHAT_ID, token: env.TELEGRAM_BOT_TOKEN, chat: env.TELEGRAM_CHAT_ID });
+  for (const u of String(env.DISCORD_WEBHOOKS || "").split(",").map((s) => s.trim()).filter(Boolean)) d.push({ type: "discord", key: "dc:" + u.split("/").slice(-2, -1)[0], url: u });
+  return d;
+}
+async function deliver(dests, alerts, errors) {
+  if (!alerts.length || !dests.length) return 0;
+  let posted = 0;
+  for (const d of dests) {
+    try {
+      if (d.type === "telegram") {
+        // Telegram allows about 20 messages a minute in a channel: one message per alert, joined up when there are many
+        const texts = alerts.map(A.telegramText);
+        const msgs = texts.length <= 8 ? texts : [texts.join("\n\n")].flatMap((t) => t.match(/[\s\S]{1,3900}(\n\n|$)/g) || [t]);
+        for (const text of msgs) {
+          const r = await fetch(`https://api.telegram.org/bot${d.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ chat_id: d.chat, text, parse_mode: "HTML", disable_web_page_preview: true }) });
+          if (!r.ok) throw new Error("Telegram " + r.status + " " + (await r.text()).slice(0, 120));
+        }
+      } else {
+        for (let i = 0; i < alerts.length; i += 10) {
+          const r = await fetch(d.url + "?wait=true", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ username: "Reef Sonar", embeds: alerts.slice(i, i + 10).map(A.discordEmbed), allowed_mentions: { parse: [] } }) });
+          if (!r.ok) throw new Error("Discord " + r.status);
+        }
+      }
+      posted++;
+    } catch (e) { errors.push(d.type + ": " + e.message); } // never put a webhook URL or bot token in the error
+  }
+  return posted;
+}
+
+export default {
+  async scheduled(_event, env, ctx) { ctx.waitUntil(run(env).then((r) => console.log("run", JSON.stringify(r)))); },
+  async fetch(req, env) {
+    const st = await load(env).catch(() => ({}));
+    const d = destinations(env);
+    return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null,
+      pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
+      posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
+      { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
+  },
+};
