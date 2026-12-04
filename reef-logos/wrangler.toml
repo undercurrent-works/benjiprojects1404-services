@@ -6,11 +6,10 @@ compatibility_date = "2026-10-01"
 routes = [{ pattern = "logos.reefdex.fyi", custom_domain = true }]
 workers_dev = true
 
-# Logo storage. Create it once with:  npx wrangler kv namespace create LOGOS
-# then paste the id it prints below.
+# Logo storage (created 4 Dec 2026 with: npx wrangler kv namespace create LOGOS).
 [[kv_namespaces]]
 binding = "LOGOS"
-id = "PASTE_KV_ID_HERE"
+id = "ca34818c6c3c49babbcb3dae0bd4bb6f"
 
 # Optional: addresses allowed to set or remove any logo (comma-separated), e.g. for REEF and SHARK.
 # [vars]
