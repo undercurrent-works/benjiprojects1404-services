@@ -1,0 +1,17 @@
+name = "reef-logos"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# Custom domain (DNS record and certificate are created on deploy). The workers.dev address stays on too.
+routes = [{ pattern = "logos.reefdex.fyi", custom_domain = true }]
+workers_dev = true
+
+# Logo storage. Create it once with:  npx wrangler kv namespace create LOGOS
+# then paste the id it prints below.
+[[kv_namespaces]]
+binding = "LOGOS"
+id = "PASTE_KV_ID_HERE"
+
+# Optional: addresses allowed to set or remove any logo (comma-separated), e.g. for REEF and SHARK.
+# [vars]
+# ADMINS = "0x…"
