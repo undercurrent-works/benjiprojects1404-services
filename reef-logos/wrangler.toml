@@ -11,6 +11,7 @@ workers_dev = true
 binding = "LOGOS"
 id = "ca34818c6c3c49babbcb3dae0bd4bb6f"
 
-# Optional: addresses allowed to set or remove any logo (comma-separated), e.g. for REEF and SHARK.
-# [vars]
-# ADMINS = "0x…"
+# Addresses allowed to set or remove any token's logo (comma-separated): REEF and other non-Kitchen tokens, and
+# removing copied or offensive logos. COOKED_Main (4 Dec 2026).
+[vars]
+ADMINS = "0x1b8985f6Fe74C738452b41bb3F445D7e0c62bF17"
