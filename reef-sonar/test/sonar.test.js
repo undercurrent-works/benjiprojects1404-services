@@ -81,6 +81,7 @@ function fakeNet(world) {
       if (c.method === "eth_blockNumber") return "0x" + world.height.toString(16);
       if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
       if (c.method === "eth_getBlockByNumber") return { timestamp: "0x" + (1_000_000 + parseInt(c.params[0], 16)).toString(16) };
+      if (c.method === "eth_getTransactionByHash") return { from: "0x" + "9".repeat(40) };
       const { to, data } = c.params[0];
       if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
       if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves
