@@ -122,6 +122,14 @@ test("full run: hello on first run, then a Kitchen launch, a big buy and liquidi
   assert.match(tg, /Big buy: 150M SHARK/);
   const dc = posts.find((p) => p.to === "dc").body;
   assert.equal(dc.username, "Reef Sonar"); assert.equal(dc.embeds.length, 3);
+  // the same run stored the swap and worked out the terminal
+  const worker = (await import("../src/index.js")).default;
+  const get = async (u) => (await worker.fetch(new Request("https://data.test" + u), env)).json();
+  const tr = await get("/api/trades?pair=" + PAIR);
+  assert.equal(tr.trades.length, 1); assert.equal(tr.trades[0].side, "buy"); assert.equal(tr.trades[0].bdag, 20_000); assert.equal(tr.trades[0].trader, "0x" + "9".repeat(40));
+  const term = await get("/api/terminal");
+  assert.equal(term.pools.length, 1); assert.equal(term.pools[0].symbol, "SHARK"); assert.equal(term.pools[0].vol.d1, 20_000);
+  assert.equal((await get("/api/candles?pair=nope")).error.startsWith("pair="), true);
 });
 
 test("decodes a real TokenServed log from chain 1404 (S2Rtokens, Kitchen v2)", async () => {
