@@ -1,0 +1,46 @@
+# Reef Sonar
+
+Alerts for BlockDAG chain 1404 (community side), posted to a Telegram channel and any number of Discord servers.
+
+Every minute it reads the chain and posts:
+
+| Alert | When |
+|---|---|
+| 🚨 Liquidity pulled | Both sides of a Reef pool fall 50%+ in about a minute (pools over 10,000 BDAG) |
+| 📉 Price crash | A Reef pool's price falls 20%+ in about a minute |
+| 🆕 New Reef pool / 🍳 Kitchen launch | A pool is created on Reef, or a token is launched on The Kitchen |
+| 🐋 Big buy / sell | A Reef swap of 250,000+ BDAG, or 5%+ of the pool's BDAG side (and at least 10,000 BDAG) |
+| 🤝 / ✅ Handshake | An OTC offer is made, or filled |
+| 🔒 / ⏳ / 🔓 Reef Lock | LP is locked, a lock unlocks within 24 hours, or a lock is withdrawn |
+| ⛓️ / 🟢 Chain health | No new block for 5 minutes, and when blocks start again |
+
+Each pool alarm fires at most once an hour per pool. The thresholds are in `src/alerts.js` (`RULES`).
+
+**Read-only.** No wallet, no keys, nothing signed or sent on-chain. It reads public nodes and Reef's public API.
+
+## Deploy (Cloudflare free plan)
+
+From `reef-sonar/`:
+
+```bash
+npx wrangler d1 create reef-sonar        # paste the database_id it prints into wrangler.toml
+npx wrangler secret put TELEGRAM_BOT_TOKEN   # from @BotFather
+npx wrangler secret put TELEGRAM_CHAT_ID     # e.g. @reefsonar (the bot must be an admin of the channel)
+npx wrangler secret put DISCORD_WEBHOOKS     # optional: webhook URLs, comma-separated
+npx wrangler deploy
+```
+
+The first run posts a hello to every destination and starts watching from that block (it doesn't replay old events).
+Whenever a new destination is added, it says hello there too. `GET /` on the Worker shows the last run.
+
+## Adding a Discord server
+
+A server admin makes a webhook (Server Settings → Integrations → Webhooks → New Webhook, pick the channel, Copy
+Webhook URL) and sends the URL privately. Add it to `DISCORD_WEBHOOKS` (comma-separated with any others) with
+`npx wrangler secret put DISCORD_WEBHOOKS`. A webhook URL lets anyone who has it post in that channel, so it's kept
+as a secret and never committed or posted publicly. Deleting the webhook in Discord stops the alerts at once.
+
+## Tests
+
+`npm test`: the alarm rules, message formatting, ABI decoding (including a real Kitchen launch log) and a full run
+against a fake chain, Telegram and Discord.
