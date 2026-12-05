@@ -3,6 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
 
+# Reef trade-history API for reefdex.fyi/terminal and the token charts (reefdex.fyi is on this Cloudflare account).
+routes = [{ pattern = "data.reefdex.fyi", custom_domain = true }]
+
 # Reads chain 1404 every minute and posts alerts.
 [triggers]
 crons = ["* * * * *"]

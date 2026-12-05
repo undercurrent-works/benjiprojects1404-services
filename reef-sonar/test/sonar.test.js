@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "../src/alerts.js";
 import { run, str } from "../src/index.js";
+import { d1 } from "./d1.js";
 
 const POOL = { pair: "0xpair", token: "0xtok", symbol: "SHARK", decimals: 18 };
 
@@ -65,10 +66,7 @@ test("ABI string decoding", () => {
 const W = (n) => BigInt(n).toString(16).padStart(64, "0"), AW = (a) => a.toLowerCase().slice(2).padStart(64, "0");
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba", PAIR = "0x00000000000000000000000000000000000000aa", TOKEN = "0x00000000000000000000000000000000000000bb";
 const KITCHEN = "0xf30f5e4f46acae803815b82cfec5cd8fc77ef394";
-function fakeDb() {
-  const rows = new Map();
-  return { rows, prepare(sql) { const q = { v: null, bind(v) { q.v = v; return q; }, async run() { if (/INSERT/.test(sql)) rows.set("main", q.v); }, async first() { return rows.has("main") ? { v: rows.get("main") } : null; } }; return q; } };
-}
+function fakeDb() { return d1(); }
 function fakeNet(world) {
   const posts = [];
   globalThis.fetch = async (url, init = {}) => {
@@ -82,6 +80,7 @@ function fakeNet(world) {
     const one = (c) => {
       if (c.method === "eth_blockNumber") return "0x" + world.height.toString(16);
       if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
+      if (c.method === "eth_getBlockByNumber") return { timestamp: "0x" + (1_000_000 + parseInt(c.params[0], 16)).toString(16) };
       const { to, data } = c.params[0];
       if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
       if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves

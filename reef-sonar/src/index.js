@@ -8,8 +8,9 @@
 //   TELEGRAM_CHAT_ID    the channel, e.g. @reefsonar (the bot must be an admin of it)
 //   DISCORD_WEBHOOKS    one or more Discord webhook URLs, comma-separated (each server's admin makes one)
 import * as A from "./alerts.js";
+import * as H from "./history.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -31,6 +32,7 @@ const SEL = { getOffer: "0x4579268a", getLock: "0xd68f4dd1", locksForToken: "0x7
 const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5 s a block)
 const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
 const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
+const BF_SPAN = 5000, BF_CHUNKS = 8; // backfill: 40,000 old blocks a minute, newest first, down to Reef's first block
 
 // ---------- ABI words (no library: every value here is a fixed-size word or a simple string) ----------
 export const words = (hex) => { const h = (hex || "0x").slice(2); const out = []; for (let i = 0; i + 64 <= h.length; i += 64) out.push(h.slice(i, i + 64)); return out; };
@@ -55,14 +57,14 @@ async function heights() {
   return Promise.all(RPCS.map(async (url) => { try { const j = await post(url, { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }, 4000); return { url, h: j.result ? Number(BigInt(j.result)) : null }; } catch { return { url, h: null }; } }));
 }
 let nodes = RPCS;
-async function rpc(calls) {
+async function rpc(calls, ms = 10000) {
   if (!calls.length) return [];
   let last;
   for (const url of nodes) {
     try {
       const out = [];
       for (let i = 0; i < calls.length; i += 80) {
-        const j = await post(url, calls.slice(i, i + 80).map((c, id) => ({ jsonrpc: "2.0", id, ...c })));
+        const j = await post(url, calls.slice(i, i + 80).map((c, id) => ({ jsonrpc: "2.0", id, ...c })), ms);
         if (!Array.isArray(j)) throw new Error("bad batch reply");
         const res = []; for (const x of j) res[x.id] = x.error ? null : x.result; out.push(...res);
       }
@@ -80,6 +82,8 @@ async function load(env) {
   const r = await env.DB.prepare("SELECT v FROM state WHERE k = 'main'").first();
   return r ? JSON.parse(r.v) : {};
 }
+const saveKey = (env, k, v) => env.DB.prepare("INSERT INTO state (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, JSON.stringify(v)).run();
+const loadKey = async (env, k) => { const r = await env.DB.prepare("SELECT v FROM state WHERE k = ?1").bind(k).first(); return r ? JSON.parse(r.v) : null; };
 const save = (env, st) => env.DB.prepare("INSERT INTO state (k, v) VALUES ('main', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run();
 
 // ---------- the minute ----------
@@ -98,12 +102,13 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
   if (top >= 0) {
     // 2. the pool list (Reef's API, refreshed every 10 minutes), with which side is BDAG
     await step("pools", async () => {
-      if (st.pairs && now - (st.pairsAt || 0) < 600) return;
+      if (st.pairs && now - (st.pairsAt || 0) < 120) return; // Reef's API caches for 2 minutes
       const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
       const list = (await r.json()).pairs || [];
       const t0 = await rpc(list.map((p) => call(p.pair, SEL.token0)));
-      st.pairs = list.map((p, i) => ({ pair: p.pair.toLowerCase(), token: p.token.toLowerCase(), symbol: p.symbol || "?", decimals: p.decimals ?? 18,
-        bdagIs0: t0[i] ? addr(words(t0[i])[0]) === WBDAG : p.token.toLowerCase() > WBDAG }));
+      st.pairs = list.map((p, i) => ({ pair: p.pair.toLowerCase(), token: p.token.toLowerCase(), symbol: p.symbol || "?", name: String(p.name || "").slice(0, 40), decimals: p.decimals ?? 18,
+        bdagIs0: t0[i] ? addr(words(t0[i])[0]) === WBDAG : p.token.toLowerCase() > WBDAG,
+        liquidityBDAG: Number(p.liquidityBDAG) || 0, fdvBDAG: Number(p.fdvBDAG) || 0, priceBDAG: Number(p.priceBDAG) || 0, lpLockedOrBurnedPct: p.lpLockedOrBurnedPct ?? null }));
       for (const p of st.pairs) st.tokens[p.token] = { symbol: p.symbol, decimals: p.decimals };
       st.pairsAt = now;
     });
@@ -132,16 +137,42 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       for (let a = from; a <= top; a += MAX_SPAN) {
         const b = Math.min(top, a + MAX_SPAN - 1), range = { fromBlock: "0x" + a.toString(16), toBlock: "0x" + b.toString(16) };
         const [mine, swaps] = await rpc([logs({ ...range, address: [FACTORY, ...KITCHENS, HANDSHAKE, LOCK] }),
-          ...(pairs.length ? [logs({ ...range, address: pairs.map((p) => p.pair), topics: [T.Swap] })] : [])]);
+          ...(pairs.length ? [logs({ ...range, address: pairs.map((p) => p.pair), topics: [[T.Swap, H.SYNC]] })] : [])]);
         if (!mine || (pairs.length && !swaps)) throw new Error("eth_getLogs failed for blocks " + a + "-" + b);
         found.push(...mine, ...(swaps || []));
       }
       found.sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
       out.push(...await eventsToAlerts(found, byPair, before, st, now));
+      if (!st.bf) st.bf = { to: st.lastBlock, done: false }; // history before this point comes from the backfill
+      await H.ensureSchema(env.DB);
+      await H.store(env.DB, await H.stamp(H.decodeSwaps(found, byPair), rpc));
+      await H.storePools(env.DB, found.filter((l) => l.topics[0] === T.PairCreated && (l.address || "").toLowerCase() === FACTORY), rpc);
       st.lastBlock = top;
     });
 
-    // 5. Reef Lock: refresh the list hourly, then warn a day before each unlock
+    // 5. history: walk old blocks backwards to Reef's first block (a few hours after the first deploy, then done)
+    await step("backfill", async () => {
+      if (!st.bf || st.bf.done || !pairs.length) return;
+      await H.ensureSchema(env.DB);
+      const ranges = [];
+      for (let k = 0, to = st.bf.to; k < BF_CHUNKS && to >= H.START_BLOCK; k++) { const from = Math.max(H.START_BLOCK, to - BF_SPAN + 1); ranges.push([from, to]); to = from - 1; }
+      if (!ranges.length) { st.bf.done = true; return; }
+      const res = await rpc(ranges.map(([a, b]) => logs({ fromBlock: "0x" + a.toString(16), toBlock: "0x" + b.toString(16),
+        address: [...pairs.map((p) => p.pair), FACTORY], topics: [[T.Swap, H.SYNC, T.PairCreated]] })), 25000);
+      const got = [];
+      for (let k = 0; k < ranges.length; k++) { if (!res[k]) break; got.push(...res[k]); st.bf.to = ranges[k][0] - 1; } // stop at the first failed range; retry next minute
+      await H.store(env.DB, await H.stamp(H.decodeSwaps(got, byPair), rpc));
+      await H.storePools(env.DB, got.filter((l) => l.topics[0] === T.PairCreated), rpc);
+      if (st.bf.to < H.START_BLOCK) st.bf.done = true;
+    });
+
+    // 6. terminal stats for reefdex.fyi/terminal, worked out once a minute
+    await step("terminal", async () => {
+      await H.ensureSchema(env.DB);
+      await saveKey(env, "terminal", await H.terminal(env.DB, pairs, st.pools, now));
+    });
+
+    // 7. Reef Lock: refresh the list hourly, then warn a day before each unlock
     await step("locks", async () => {
       if (now - (st.locksAt || 0) >= 3600) { await refreshLocks(st, pairs, now); st.locksAt = now; }
       for (const [id, l] of Object.entries(st.locks)) {
@@ -276,10 +307,27 @@ async function deliver(dests, alerts, errors) {
 export default {
   async scheduled(_event, env, ctx) { ctx.waitUntil(run(env).then((r) => console.log("run", JSON.stringify(r)))); },
   async fetch(req, env) {
+    const url = new URL(req.url), q = url.searchParams, now = Math.floor(Date.now() / 1000);
+    const J = (body, maxAge = 30, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json",
+      "access-control-allow-origin": "*", "cache-control": `public, max-age=${maxAge}` } });
+    const okPair = (p) => /^0x[0-9a-f]{40}$/.test(p || "");
+    try {
+      if (url.pathname === "/api/terminal") return J((await loadKey(env, "terminal")) || { pools: [] }, 30);
+      if (url.pathname === "/api/candles") {
+        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+        await H.ensureSchema(env.DB); return J(await H.candles(env.DB, pair, q.get("tf") || "1h", Number(q.get("limit")) || 300, now), 60);
+      }
+      if (url.pathname === "/api/trades") {
+        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+        await H.ensureSchema(env.DB); return J(await H.trades(env.DB, pair, Number(q.get("limit")) || 50), 15);
+      }
+    } catch (e) { return J({ error: "data not ready yet" }, 10, 503); }
     const st = await load(env).catch(() => ({}));
     const d = destinations(env);
     return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null,
       pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
+      history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
+      api: ["/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…"],
       posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
       { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
   },
