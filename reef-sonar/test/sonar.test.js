@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "../src/alerts.js";
 import { run, str } from "../src/index.js";
+import { d1 } from "./d1.js";
 
 const POOL = { pair: "0xpair", token: "0xtok", symbol: "SHARK", decimals: 18 };
 
@@ -65,10 +66,7 @@ test("ABI string decoding", () => {
 const W = (n) => BigInt(n).toString(16).padStart(64, "0"), AW = (a) => a.toLowerCase().slice(2).padStart(64, "0");
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba", PAIR = "0x00000000000000000000000000000000000000aa", TOKEN = "0x00000000000000000000000000000000000000bb";
 const KITCHEN = "0xf30f5e4f46acae803815b82cfec5cd8fc77ef394";
-function fakeDb() {
-  const rows = new Map();
-  return { rows, prepare(sql) { const q = { v: null, bind(v) { q.v = v; return q; }, async run() { if (/INSERT/.test(sql)) rows.set("main", q.v); }, async first() { return rows.has("main") ? { v: rows.get("main") } : null; } }; return q; } };
-}
+function fakeDb() { return d1(); }
 function fakeNet(world) {
   const posts = [];
   globalThis.fetch = async (url, init = {}) => {
@@ -82,6 +80,8 @@ function fakeNet(world) {
     const one = (c) => {
       if (c.method === "eth_blockNumber") return "0x" + world.height.toString(16);
       if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
+      if (c.method === "eth_getBlockByNumber") return { timestamp: "0x" + (1_000_000 + parseInt(c.params[0], 16)).toString(16) };
+      if (c.method === "eth_getTransactionByHash") return { from: "0x" + "9".repeat(40) };
       const { to, data } = c.params[0];
       if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
       if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves
@@ -122,6 +122,14 @@ test("full run: hello on first run, then a Kitchen launch, a big buy and liquidi
   assert.match(tg, /Big buy: 150M SHARK/);
   const dc = posts.find((p) => p.to === "dc").body;
   assert.equal(dc.username, "Reef Sonar"); assert.equal(dc.embeds.length, 3);
+  // the same run stored the swap and worked out the terminal
+  const worker = (await import("../src/index.js")).default;
+  const get = async (u) => (await worker.fetch(new Request("https://data.test" + u), env)).json();
+  const tr = await get("/api/trades?pair=" + PAIR);
+  assert.equal(tr.trades.length, 1); assert.equal(tr.trades[0].side, "buy"); assert.equal(tr.trades[0].bdag, 20_000); assert.equal(tr.trades[0].trader, "0x" + "9".repeat(40));
+  const term = await get("/api/terminal");
+  assert.equal(term.pools.length, 1); assert.equal(term.pools[0].symbol, "SHARK"); assert.equal(term.pools[0].vol.d1, 20_000);
+  assert.equal((await get("/api/candles?pair=nope")).error.startsWith("pair="), true);
 });
 
 test("decodes a real TokenServed log from chain 1404 (S2Rtokens, Kitchen v2)", async () => {

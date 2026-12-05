@@ -1,0 +1,64 @@
+// Trade history: decoding swaps with the pool price from Sync, terminal stats, candles and trades, on a real SQLite.
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as H from "../src/history.js";
+import { d1 } from "./d1.js";
+
+const W = (n) => BigInt(n).toString(16).padStart(64, "0");
+const e18 = 10n ** 18n;
+const PAIR = "0x00000000000000000000000000000000000000aa";
+const SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822";
+const byPair = { [PAIR]: { bdagIs0: true, decimals: 18 } };
+const sync = (tx, block, i, rB, rT) => ({ address: PAIR, transactionHash: tx, blockNumber: "0x" + block.toString(16), logIndex: "0x" + i.toString(16), topics: [H.SYNC], data: "0x" + W(rB) + W(rT) });
+const swap = (tx, block, i, bIn, tOut, bOut = 0n, tIn = 0n) => ({ address: PAIR, transactionHash: tx, blockNumber: "0x" + block.toString(16), logIndex: "0x" + i.toString(16),
+  topics: [SWAP, "0x" + "0".repeat(24) + "1".repeat(40), "0x" + "0".repeat(24) + "2".repeat(40)], data: "0x" + W(bIn) + W(tIn) + W(bOut) + W(tOut) });
+
+test("decodeSwaps: buy and sell, priced from the Sync just before each Swap", () => {
+  const rows = H.decodeSwaps([
+    sync("0xa", 10, 0, 110_000n * e18, 9_000_000n * e18), swap("0xa", 10, 1, 10_000n * e18, 1_000_000n * e18),
+    sync("0xb", 11, 3, 100_000n * e18, 10_000_000n * e18), swap("0xb", 11, 4, 0n, 0n, 10_000n * e18, 1_000_000n * e18),
+  ], byPair);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].buy, 1); assert.equal(rows[0].bdag, 10_000); assert.equal(rows[0].tok, 1_000_000);
+  assert.ok(Math.abs(rows[0].price - 110_000 / 9_000_000) < 1e-12, "price after the trade, not the trade's average");
+  assert.equal(rows[1].buy, 0); assert.ok(Math.abs(rows[1].price - 0.01) < 1e-12);
+  assert.equal(rows[0].trader, "0x" + "2".repeat(40));
+  assert.equal(rows[0].id, "0xa:1");
+});
+
+async function seeded(now) {
+  const db = d1(); await H.ensureSchema(db);
+  // one trade every 10 minutes over the last 30 hours, price climbing from 0.010 to about 0.0118
+  const rows = [];
+  for (let k = 0; k < 180; k++) rows.push({ id: "0x" + k + ":1", pair: PAIR, block: 1000 + k, logi: 1, ts: now - 30 * 3600 + k * 600, buy: k % 3 ? 1 : 0, bdag: 100, tok: 10_000, price: 0.01 * (1 + k / 1000), trader: null });
+  await H.store(db, rows);
+  return { db, rows };
+}
+
+test("terminal: change, volume and buy/sell counts per window", async () => {
+  const now = 2_000_000_000, { db, rows } = await seeded(now);
+  const last = rows[rows.length - 1].price;
+  const t = await H.terminal(db, [{ pair: PAIR, token: "0xtok", symbol: "FISH", name: "Fish", liquidityBDAG: 50_000, fdvBDAG: 1e6, lpLockedOrBurnedPct: 99.5 }], { [PAIR]: { price: last } }, now);
+  const p = t.pools[0];
+  assert.equal(p.symbol, "FISH"); assert.equal(p.price, last); assert.equal(p.lpLockedPct, 99.5);
+  assert.equal(p.vol.d1, 144 * 100);          // 144 trades in the last 24 hours
+  assert.equal(p.txns.h1[0] + p.txns.h1[1], 6); // 6 in the last hour
+  const ref24 = rows.filter((r) => r.ts < now - 86400).pop().price;
+  assert.equal(p.change.d1, +(((last / ref24) - 1) * 100).toFixed(2));
+  assert.ok(p.change.d1 > 0 && p.change.m5 !== undefined);
+  assert.equal(p.lastTrade, rows[rows.length - 1].ts);
+});
+
+test("candles: OHLC per bucket, each opening at the previous close", async () => {
+  const now = 2_000_000_000, { db } = await seeded(now);
+  const c = (await H.candles(db, PAIR, "1h", 48, now)).candles;
+  assert.ok(c.length >= 29 && c.length <= 31);
+  for (let i = 1; i < c.length; i++) { assert.equal(c[i].o, c[i - 1].c); assert.ok(c[i].h >= Math.max(c[i].o, c[i].c) && c[i].l <= Math.min(c[i].o, c[i].c)); }
+  assert.equal(c.reduce((s, x) => s + x.n, 0), 180);
+});
+
+test("trades: newest first, with side and tx", async () => {
+  const now = 2_000_000_000, { db } = await seeded(now);
+  const t = (await H.trades(db, PAIR, 5)).trades;
+  assert.equal(t.length, 5); assert.equal(t[0].block, 1179); assert.equal(t[0].tx, "0x179"); assert.ok(["buy", "sell"].includes(t[0].side));
+});

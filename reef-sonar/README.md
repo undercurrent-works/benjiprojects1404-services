@@ -18,6 +18,20 @@ Each pool alarm fires at most once an hour per pool. The thresholds are in `src/
 
 **Read-only.** No wallet, no keys, nothing signed or sent on-chain. It reads public nodes and Reef's public API.
 
+## Trade history (for the Reef Terminal)
+
+Every Reef swap is also stored, with the pool's price right after it (from the pair's Sync event), the trader (the
+wallet that sent the transaction) and the block time. After the first deploy it backfills older trades, 40,000 blocks
+a minute, down to Reef's first block (22,286,446, 24 Sep 2026), then stops. Served at `data.reefdex.fyi`:
+
+| Endpoint | Returns |
+|---|---|
+| `/api/terminal` | every Reef pool: price, change over 5m/1h/4h/24h, volume, buys/sells, liquidity, FDV, LP locked or burned, age (refreshed each minute) |
+| `/api/candles?pair=0x…&tf=5m\|15m\|1h\|4h\|1d&limit=300` | OHLC candles in BDAG, each opening at the previous close, with volume |
+| `/api/trades?pair=0x…&limit=50` | the latest trades in a pool, newest first |
+
+Prices and volumes are in BDAG.
+
 ## Deploy (Cloudflare free plan)
 
 From `reef-sonar/`:
