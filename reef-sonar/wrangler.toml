@@ -11,4 +11,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "reef-sonar"
-database_id = "PASTE_DATABASE_ID_HERE"
+database_id = "88c4ac47-4bb5-4cd7-9ffa-0998e9b36cce"
