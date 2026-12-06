@@ -9,9 +9,10 @@
 // Public name: Cadence (https://chordotc.com/cadence/). The ten tools below are free. The Pro tools further down
 // cost a fraction of a cent each, paid by the agent in USDC on Arc through x402 (see x402.js).
 
+import { chordStats } from "./stats.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.4.3" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.5.0" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -312,6 +313,13 @@ const TOOLS = [
     },
   },
   {
+    name: "chord_stats",
+    description: "Chord OTC usage from the chain, across v1, v2 and v2.1: filled trades and USDC volume by month, offers made, active wallets, repeat wallets and repeat counterparties, plus each fill with maker, taker and transaction. Optional: leave out given wallets (e.g. the operator's own test wallets). Read-only.",
+    inputSchema: { type: "object", properties: { exclude: { type: "array", items: { type: "string" }, description: "Optional: wallet addresses to leave out of every count" } } },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    async run(a, env) { return chordStats(statsDeps(env), { exclude: (a.exclude || []).filter(isAddr) }); },
+  },
+  {
     name: "chord_offer",
     description: "One Chord OTC offer by id: terms, status, whether it can be filled right now, and what a taker must approve first. Read-only.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1, description: "Chord OTC offer id" } }, required: ["id"] },
@@ -473,6 +481,20 @@ async function explorer(path) {
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`Arc explorer ${path.split("?")[0]} failed: HTTP ${r.status}`);
   return r.json();
+}
+const statsDeps = (env) => ({ call: (to, data) => call(env, to, data), rpc: (m, p) => rpc(env, m, p), explorer });
+const parseExclude = (v) => String(v || "").split(",").map((a) => a.trim()).filter(isAddr);
+// GET /stats: Chord OTC usage from the chain, cached for 10 minutes per exclude list.
+async function statsResponse(req, env, url) {
+  const ex = parseExclude(url.searchParams.get("exclude"));
+  const key = new Request(url.origin + "/stats?exclude=" + ex.map((a) => a.toLowerCase()).sort().join(","));
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (cache) { const hit = await cache.match(key); if (hit) return hit; }
+  let body, status = 200;
+  try { body = await chordStats(statsDeps(env), { exclude: ex }); } catch (e) { body = { error: e.message }; status = 502; }
+  const res = new Response(JSON.stringify(body, null, 2), { status, headers: { "content-type": "application/json", "cache-control": "public, max-age=600", ...CORS } });
+  if (cache && status === 200) await cache.put(key, res.clone());
+  return res;
 }
 const usd = (amount, rate) => rate == null || amount == null ? null : +(Number(amount) * Number(rate)).toFixed(2);
 const label = a => a ? (a.name || a.implementations?.[0]?.name || (/^0x0{36}dead$/i.test(a.hash) || /^0x0{40}$/.test(a.hash) ? "burn address" : null)) : null;
@@ -686,6 +708,7 @@ export default {
     if (url.pathname === "/sweep" && req.method === "POST") {
       try { return reply(await sweep(env, RPC_FOR_SWEEP(env))); } catch (e) { return reply({ swept: false, error: e.shortMessage || e.message }, 500); }
     }
+    if (url.pathname === "/stats" && req.method === "GET") return statsResponse(req, env, url);
     if (url.pathname !== "/mcp") return reply({ error: "not found" }, 404);
     if (req.method === "GET") return new Response("This MCP server doesn't stream; POST JSON-RPC to /mcp.", { status: 405, headers: { allow: "POST", ...CORS } });
     if (req.method !== "POST") return reply({ error: "method not allowed" }, 405);
