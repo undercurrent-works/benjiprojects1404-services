@@ -11,7 +11,10 @@
 
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.4.2" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.4.3" };
+// Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
+// connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
+const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const ARC_RPC = "https://rpc.mainnet.arc.io";
 const EXPLORER = "https://explorer.arc.io";
@@ -333,10 +336,15 @@ const TOOLS = [
       token_amount: { type: "string", description: "create: amount of the token" },
       usdc_amount: { type: "string", description: "create: amount of USDC" },
       private_taker: { type: "string", description: "create, optional: only this address may fill" },
-      expires_in_hours: { type: "number", minimum: 0, description: "create, optional: 0 or omitted = no expiry" } }, required: ["action", "wallet"] },
+      expires_in_hours: { type: "number", minimum: 0, description: "create, optional: 0 or omitted = no expiry" },
+      eligibility_confirmed: { type: "boolean", description: "create and fill: true only after the user has confirmed they are not a US or UK person and are not in, or ordinarily resident in, the US, the UK, Cuba, Iran, North Korea or Syria. Chord OTC isn't offered there. Ask the user; don't assume." } }, required: ["action", "wallet"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run(a, env) {
       if (!isAddr(a.wallet)) throw new Error("wallet must be a 0x address");
+      if (a.action !== "cancel") {
+        if (env.COUNTRY && BLOCKED_REGIONS[env.COUNTRY]) throw new Error(`Chord OTC isn't available from ${BLOCKED_REGIONS[env.COUNTRY]}, so creating and filling offers is switched off. Cancelling your own offers still works.`);
+        if (a.eligibility_confirmed !== true) throw new Error("Before preparing a trade, ask the user to confirm they are not a US or UK person and are not in, or ordinarily resident in, the US, the UK, Cuba, Iran, North Korea or Syria (Chord OTC isn't offered there). If they confirm, call again with eligibility_confirmed: true.");
+      }
       const chord = chordAddr(env), me = a.wallet.toLowerCase();
       const bal = async (tok) => BigInt(await call(env, tok, SEL.balanceOf + addrWord(me)));
       const allowed = async (tok) => BigInt(await call(env, tok, SEL.allowance + addrWord(me) + addrWord(chord)));
@@ -659,8 +667,9 @@ async function httpPaid(req, env, url) {
 const RPC_FOR_SWEEP = env => env.ARC_RPC_URL || ARC_RPC;
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env0) {
     const url = new URL(req.url);
+    const env = Object.assign(Object.create(env0), { COUNTRY: (req.cf && req.cf.country) || null });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === "/" && req.method === "GET") {
       const w = seller(env);
