@@ -77,11 +77,11 @@ async function pay(required, { signer = BUYER, value, to, validBefore, accepted 
 }
 const call = (name, args, payment) => ({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args, ...(payment ? { _meta: { "x402/payment": payment } } : {}) } });
 
-test("tools/list shows 10 free tools and the Pro tools with their price", async () => {
+test("tools/list shows 11 free tools and the Pro tools with their price", async () => {
   reset();
   const r = await mcp(env(), { jsonrpc: "2.0", id: 1, method: "tools/list" });
   const names = r.result.tools.map(t => t.name);
-  assert.equal(names.filter(n => !n.startsWith("pro_")).length, 10);
+  assert.equal(names.filter(n => !n.startsWith("pro_")).length, 11);
   const pro = r.result.tools.find(t => t.name === "pro_token_report");
   assert.deepEqual(pro._meta["x402/price"], { amount: "5000", asset: "USDC", network: "eip155:5042" });
   assert.ok(!("price" in pro) && !("run" in pro));
