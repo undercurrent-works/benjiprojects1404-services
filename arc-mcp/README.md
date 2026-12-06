@@ -22,7 +22,7 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | `crescent_check_payment` | Whether that payment has arrived (via the Arc explorer) |
 | `chord_offers` | Open Chord OTC offers, newest first: price, token (listed or not), private taker, expiry, fillable right now |
 | `chord_offer` | One offer by id, plus what a taker must approve first |
-| `chord_prepare` | Unsigned transactions to create, fill or cancel an offer (approval first when needed), with a plain-English summary. Checks balance, approval, caps, private taker and pause first |
+| `chord_prepare` | Unsigned transactions to create, fill or cancel an offer (approval first when needed), with a plain-English summary. Checks balance, approval, caps, private taker and pause first. Create and fill need `eligibility_confirmed: true` (the user isn't a US/UK person or in the US, UK, Cuba, Iran, North Korea or Syria) and are refused from those countries; cancel always works |
 | `chord_token_check` | The same code check Chord's site runs on unlisted tokens: upgradeable, mint/pause/block/tax powers, live transfer tax. Follows minimal clones; for Argus launchpad tokens, also the token kind, its buy/sell tax on pool trades and what the creator can still change |
 
 ## Pro tools (paid per call with x402)
