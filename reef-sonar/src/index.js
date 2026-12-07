@@ -169,7 +169,7 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
     // 6. terminal stats for reefdex.fyi/terminal, worked out once a minute
     await step("terminal", async () => {
       await H.ensureSchema(env.DB);
-      await saveKey(env, "terminal", await H.terminal(env.DB, pairs, st.pools, now));
+      await saveKey(env, "terminal", { ...(await H.terminal(env.DB, pairs, st.pools, now)), block: st.lastBlock || null }); // block: the latest block indexed
     });
 
     // 7. Reef Lock: refresh the list hourly, then warn a day before each unlock
