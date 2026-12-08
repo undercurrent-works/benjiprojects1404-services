@@ -79,9 +79,9 @@ export const kitchenLaunch = (e, tx) => ({ kind: "launch", emoji: "🍳", title:
   lines: [`Supply ${fmt(e.supply)}. Pool seeded with ${fmt(e.poolBDAG)} BDAG.`, `Creator ${short(e.creator)}.`],
   link: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra: { label: "Transaction", url: txLink(tx) } });
 
-export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `New Reef pool: ${e.symbol}/BDAG`,
-  lines: [`Token ${short(e.token)}.`],
-  link: { label: "Pool on Reef", url: LINKS.token(e.token) }, extra: { label: "Transaction", url: txLink(tx) } });
+export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `NEW POOL: ${e.symbol} / BDAG`,
+  lines: [`Token ${short(e.token)}. The pool starts empty: liquidity and LP lock show on the safety report once it's added.`],
+  link: { label: "Safety report", url: LINKS.token(e.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra2: { label: "Explorer", url: txLink(tx) } });
 
 // o: { id, makerGivesNative, bdag, tok, symbol, private }
 export const offerCreated = (o) => ({ kind: "offer", emoji: "🤝", title: `New Handshake offer #${o.id}`,
@@ -124,13 +124,17 @@ export function health(st, height, t) {
 
 // ---------- rendering ----------
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-export function telegramText(a) {
-  const links = [a.link, a.extra].filter(Boolean).map((l) => `<a href="${esc(l.url)}">${esc(l.label)}</a>`).join(" · ");
+const linksOf = (a) => [a.link, a.extra, a.extra2].filter(Boolean);
+const btnIcon = (l) => (l.url.startsWith(LINKS.explorer) ? "🔍 " : /Safety/.test(l.label) ? "🛡️ " : "⚡ ");
+// Inline buttons under the message: tidy, tappable, and they travel with a forward
+export const telegramButtons = (a) => { const ls = linksOf(a); return ls.length ? { inline_keyboard: [ls.map((l) => ({ text: btnIcon(l) + l.label, url: l.url }))] } : null; };
+export function telegramText(a, withButtons) {
+  const links = withButtons ? "" : linksOf(a).map((l) => `<a href="${esc(l.url)}">${esc(l.label)}</a>`).join(" · ");
   return [`${a.emoji} <b>${esc(a.title)}</b>`, ...a.lines.map(esc), links].filter(Boolean).join("\n");
 }
 export function discordEmbed(a) {
   const COLORS = { rug: 0xe0524a, swap: 0x3fa7d6, launch: 0xe8a33d, pool: 0x5cc28d, offer: 0x9aa7b8, lock: 0xd9b45a, chain: 0x8a8f98 };
-  const links = [a.link, a.extra].filter(Boolean).map((l) => `[${l.label}](${l.url})`).join(" · ");
+  const links = linksOf(a).map((l) => `[${l.label}](${l.url})`).join(" · ");
   return { title: `${a.emoji} ${a.title}`.slice(0, 256), description: [...a.lines, links].filter(Boolean).join("\n").slice(0, 4000),
     color: COLORS[a.kind] || 0x8a8f98, ...(a.link ? { url: a.link.url } : {}) };
 }

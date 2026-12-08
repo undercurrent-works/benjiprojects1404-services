@@ -284,11 +284,12 @@ async function deliver(dests, alerts, errors) {
     try {
       if (d.type === "telegram") {
         // Telegram allows about 20 messages a minute in a channel: one message per alert, joined up when there are many
-        const texts = alerts.map(A.telegramText);
-        const msgs = texts.length <= 8 ? texts : [texts.join("\n\n")].flatMap((t) => t.match(/[\s\S]{1,3900}(\n\n|$)/g) || [t]);
-        for (const text of msgs) {
+        const few = alerts.length <= 8; // one message each, with buttons; a big batch is joined up with plain links
+        const texts = alerts.map((a) => A.telegramText(a, few));
+        const msgs = few ? texts.map((text, i) => ({ text, markup: A.telegramButtons(alerts[i]) })) : [texts.join("\n\n")].flatMap((t) => t.match(/[\s\S]{1,3900}(\n\n|$)/g) || [t]).map((text) => ({ text }));
+        for (const { text, markup } of msgs) {
           const r = await fetch(`https://api.telegram.org/bot${d.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ chat_id: d.chat, text, parse_mode: "HTML", disable_web_page_preview: true }) });
+            body: JSON.stringify({ chat_id: d.chat, text, parse_mode: "HTML", disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }) });
           if (!r.ok) throw new Error("Telegram " + r.status + " " + (await r.text()).slice(0, 120));
         }
       } else {

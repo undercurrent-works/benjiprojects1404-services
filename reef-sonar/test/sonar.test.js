@@ -51,6 +51,15 @@ test("Telegram text escapes and links; Discord embed", () => {
   assert.equal(e.color, 0xe8a33d); assert.match(e.description, /\[Transaction\]\(https:\/\/explorer/);
 });
 
+test("Telegram buttons for a new pool", () => {
+  const a = A.newPool({ token: "0x5d76aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa92d2", symbol: "RTFL" }, "0xhash");
+  assert.match(A.telegramText(a, true), /^🆕 <b>NEW POOL: RTFL \/ BDAG<\/b>/);
+  assert.doesNotMatch(A.telegramText(a, true), /<a href/, "links move into buttons");
+  const row = A.telegramButtons(a).inline_keyboard[0];
+  assert.deepEqual(row.map((b) => b.text), ["🛡️ Safety report", "⚡ Trade on Reef", "🔍 Explorer"]);
+  assert.match(A.telegramText(a), /<a href/, "plain-link fallback for joined batches");
+});
+
 test("fmt", () => {
   assert.equal(A.fmt(67654315), "67.65M"); assert.equal(A.fmt(12345.6), "12,346"); assert.equal(A.fmt(0.000748), "0.000748"); assert.equal(A.fmt(2.5), "2.5");
 });
