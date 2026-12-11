@@ -12,7 +12,7 @@
 import { chordStats } from "./stats.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.5.0" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.5.1" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -48,6 +48,9 @@ const TOKENS = {
   ARCUS:   { addr: "0xb7c934ff18730c24e6113bb4bc5a68feef16fd29", dec: 18 },
   GBPA:    { addr: "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b", dec: 6 },
   MXNB:    { addr: "0xf197ffc28c23e0309b5559e7a166f2c6164c80aa", dec: 6 },
+  QCAD:    { addr: "0xd70c2fa4232e054b373efaea98e4138511c2a309", dec: 6 },
+  ZARU:    { addr: "0xe205b4e7ac03e3f7b2060c3edf2171aa7126c0d5", dec: 18 },
+  KRW1:    { addr: "0x303dbb88ba14626c7a927e983b73267c575315f7", dec: 18 },
 };
 const QUOTABLE = Object.keys(TOKENS).filter(k => TOKENS[k].v3Fee);
 
@@ -193,7 +196,7 @@ async function riptide(env, path) {
 const TOOLS = [
   {
     name: "arc_balances",
-    description: "Balances of the ten Chord-listed tokens (USDC, EURC, GBPA, MXNB, WETH, cirBTC, LINK, VIRTUAL, ARGUS, ARCUS) for any Arc mainnet address. Read-only.",
+    description: "Balances of the thirteen Chord-listed tokens (USDC, EURC, GBPA, MXNB, QCAD, ZARU, KRW1, WETH, cirBTC, LINK, VIRTUAL, ARGUS, ARCUS) for any Arc mainnet address. Read-only.",
     inputSchema: { type: "object", properties: { address: { type: "string", description: "Arc address, 0x… (40 hex chars)" } }, required: ["address"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run({ address }, env) {
