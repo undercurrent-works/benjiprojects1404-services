@@ -28,7 +28,8 @@ const T = {
   Withdrawn: "0xcf7d23a3cbe4e8b36ff82fd1b05b1b17373dc7804b4ebbd6e2356716ef202372",
 };
 const SEL = { getOffer: "0x4579268a", getLock: "0xd68f4dd1", locksForToken: "0x75b99371", token0: "0x0dfe1681", getReserves: "0x0902f1ac",
-  totalSupply: "0x18160ddd", symbol: "0x95d89b41", decimals: "0x313ce567" };
+  totalSupply: "0x18160ddd", symbol: "0x95d89b41", decimals: "0x313ce567", name: "0x06fdde03", token1: "0xd21220a7",
+  allPairsLength: "0x574f2ba3", allPairs: "0x1e3dd18b" };
 const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5 s a block)
 const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
 const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
@@ -86,6 +87,35 @@ const saveKey = (env, k, v) => env.DB.prepare("INSERT INTO state (k, v) VALUES (
 const loadKey = async (env, k) => { const r = await env.DB.prepare("SELECT v FROM state WHERE k = ?1").bind(k).first(); return r ? JSON.parse(r.v) : null; };
 const save = (env, st) => env.DB.prepare("INSERT INTO state (k, v) VALUES ('main', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run();
 
+// The pool list read straight from Reef's factory (fallback when Reef's API is down): same fields as the API,
+// except the LP lock share, which is left unknown. Pair index 1 is the test pair the site hides.
+async function chainPairs() {
+  const [n] = await rpc([call(FACTORY, SEL.allPairsLength)]);
+  const count = Number(big(words(n)[0] || "0"));
+  if (!count) return [];
+  const idx = [...Array(count).keys()].filter((i) => i !== 1);
+  const pairsHex = await rpc(idx.map((i) => call(FACTORY, SEL.allPairs + word(i))));
+  const pairs = pairsHex.map((h) => (h ? addr(words(h)[0]) : null)).filter(Boolean);
+  const t = await rpc(pairs.flatMap((p) => [call(p, SEL.token0), call(p, SEL.token1), call(p, SEL.getReserves)]));
+  const rows = [];
+  pairs.forEach((pair, i) => {
+    const t0 = t[i * 3] && addr(words(t[i * 3])[0]), t1 = t[i * 3 + 1] && addr(words(t[i * 3 + 1])[0]), rs = words(t[i * 3 + 2]);
+    if (!t0 || !t1 || rs.length < 2 || (t0 !== WBDAG && t1 !== WBDAG)) return;
+    const bdagIs0 = t0 === WBDAG;
+    rows.push({ pair, token: bdagIs0 ? t1 : t0, bdagIs0, r0: big(rs[0]), r1: big(rs[1]) });
+  });
+  const info = await rpc(rows.flatMap((r) => [call(r.token, SEL.symbol), call(r.token, SEL.name), call(r.token, SEL.decimals), call(r.token, SEL.totalSupply)]));
+  return rows.map((r, i) => {
+    const dec = info[i * 4 + 2] ? Number(big(words(info[i * 4 + 2])[0])) : 18;
+    const bdag = units(r.bdagIs0 ? r.r0 : r.r1, 18), tok = units(r.bdagIs0 ? r.r1 : r.r0, dec);
+    const price = tok > 0 ? bdag / tok : 0, supply = info[i * 4 + 3] ? units(big(words(info[i * 4 + 3])[0]), dec) : 0;
+    let symbol = "?", name = "";
+    try { symbol = info[i * 4] ? str(info[i * 4]) || "?" : "?"; } catch (_) {}
+    try { name = info[i * 4 + 1] ? str(info[i * 4 + 1]) : ""; } catch (_) {}
+    return { pair: r.pair, token: r.token, symbol, name, decimals: dec, liquidityBDAG: bdag * 2, priceBDAG: price, fdvBDAG: price * supply, lpLockedOrBurnedPct: null };
+  });
+}
+
 // ---------- the minute ----------
 export async function run(env, now = Math.floor(Date.now() / 1000)) {
   const st = await load(env);
@@ -106,8 +136,18 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
     // 2. the pool list (Reef's API, refreshed every 10 minutes), with which side is BDAG
     await step("pools", async () => {
       if (st.pairs && now - (st.pairsAt || 0) < 120) return; // Reef's API caches for 2 minutes
-      const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
-      const list = (await r.json()).pairs || [];
+      // Reef's API first; if it fails or comes back empty (it reads the chain too, and can fail while nodes are
+      // being upgraded), read the pool list straight from the factory. Never replace a good list with an empty one.
+      let list = [];
+      try {
+        const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+        if (r.ok) list = (await r.json()).pairs || [];
+      } catch (_) {}
+      if (!list.length) {
+        list = await chainPairs().catch((e) => { errors.push("pools: chain fallback failed: " + (e.message || e)); return []; });
+        if (list.length) errors.push("pools: Reef API gave no pools, read them from the chain");
+      }
+      if (!list.length) { if (!st.pairs || !st.pairs.length) throw new Error("no pool list from Reef's API or the chain"); return; }
       const t0 = await rpc(list.map((p) => call(p.pair, SEL.token0)));
       const known = st.pairs ? new Set(st.pairs.map((p) => p.pair)) : null;
       st.pairs = list.map((p, i) => ({ pair: p.pair.toLowerCase(), token: p.token.toLowerCase(), symbol: p.symbol || "?", name: String(p.name || "").slice(0, 40), decimals: p.decimals ?? 18,
