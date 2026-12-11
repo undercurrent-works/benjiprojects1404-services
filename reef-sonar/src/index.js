@@ -109,10 +109,14 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
       const list = (await r.json()).pairs || [];
       const t0 = await rpc(list.map((p) => call(p.pair, SEL.token0)));
+      const known = st.pairs ? new Set(st.pairs.map((p) => p.pair)) : null;
       st.pairs = list.map((p, i) => ({ pair: p.pair.toLowerCase(), token: p.token.toLowerCase(), symbol: p.symbol || "?", name: String(p.name || "").slice(0, 40), decimals: p.decimals ?? 18,
         bdagIs0: t0[i] ? addr(words(t0[i])[0]) === WBDAG : p.token.toLowerCase() > WBDAG,
         liquidityBDAG: Number(p.liquidityBDAG) || 0, fdvBDAG: Number(p.fdvBDAG) || 0, priceBDAG: Number(p.priceBDAG) || 0, lpLockedOrBurnedPct: p.lpLockedOrBurnedPct ?? null }));
       for (const p of st.pairs) st.tokens[p.token] = { symbol: p.symbol, decimals: p.decimals };
+      // A pool that appears after the first run starts as empty, so the reserves step can post "pool funded"
+      // even when the first liquidity landed before we first read it.
+      if (known) for (const p of st.pairs) if (!known.has(p.pair) && !st.pools[p.pair]) st.pools[p.pair] = { bdag: 0, token: 0, price: 0 };
       st.pairsAt = now;
     });
     const pairs = st.pairs || [], byPair = Object.fromEntries(pairs.map((p) => [p.pair, p]));
@@ -126,6 +130,7 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
         const r0 = big(w[0]), r1 = big(w[1]);
         const bdag = units(p.bdagIs0 ? r0 : r1, 18), token = units(p.bdagIs0 ? r1 : r0, p.decimals);
         const now_ = { bdag, token, price: token > 0 ? bdag / token : 0 };
+        const f = A.poolFunded(p, st.pools[p.pair], now_); if (f) out.push(f);
         const a = A.poolAlarm(p, st.pools[p.pair], now_, st.cool, now);
         if (a) { out.push(a); st.rugs[p.pair] = { at: now, what: a.title.startsWith("Liquidity") ? "liquidity pulled" : "price crash" }; }
         st.pools[p.pair] = now_;

@@ -11,6 +11,7 @@ export const RULES = {
   BIG_SWAP_BDAG: 250_000, // and any swap of this much BDAG or more is big, whatever the pool
   STALL_S: 300,           // no new block for 5 minutes: the chain looks stalled
   UNLOCK_WARN_S: 86_400,  // warn 24 hours before a Reef Lock unlocks
+  FUNDED_MIN_BDAG: 100,   // an empty pool that gets at least this much BDAG: "pool funded"
 };
 
 export const LINKS = {
@@ -36,6 +37,16 @@ export function fmt(n) {
   return x.toPrecision(3).replace(/\.?0+$/, "");
 }
 export const pct = (x) => (x * 100 >= 10 ? Math.round(x * 100) : +(x * 100).toFixed(1)) + "%";
+
+// ---------- pool funded (an empty pool gets its first liquidity) ----------
+export function poolFunded(pool, prev, now) {
+  if (!prev || prev.bdag >= 1 || !(now.bdag >= RULES.FUNDED_MIN_BDAG)) return null;
+  const lp = pool.lpLockedOrBurnedPct;
+  return { kind: "pool", emoji: "💧", title: `POOL FUNDED: ${pool.symbol} / BDAG`,
+    lines: [`${fmt(now.bdag)} BDAG and ${fmt(now.token)} ${pool.symbol} added. Starting price ${fmt(now.price)} BDAG.`,
+      lp === null || lp === undefined ? "LP lock: see the safety report." : `LP locked or burned: ${fmt(lp)}% so far.`],
+    link: { label: "Safety report", url: LINKS.token(pool.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(pool.token) } };
+}
 
 // ---------- Terminal warning badge ----------
 // A pool gets a warning for 7 days after a rug alarm (price crash or liquidity pulled), or while its BDAG side is
@@ -93,7 +104,7 @@ export const kitchenLaunch = (e, tx) => ({ kind: "launch", emoji: "🍳", title:
   link: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra: { label: "Transaction", url: txLink(tx) } });
 
 export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `NEW POOL: ${e.symbol} / BDAG`,
-  lines: [`Token ${short(e.token)}. The pool starts empty: liquidity and LP lock show on the safety report once it's added.`],
+  lines: [`Token ${short(e.token)}. The pool starts empty: Reef Sonar posts again when liquidity is added.`],
   link: { label: "Safety report", url: LINKS.token(e.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra2: { label: "Explorer", url: txLink(tx) } });
 
 // o: { id, makerGivesNative, bdag, tok, symbol, private }

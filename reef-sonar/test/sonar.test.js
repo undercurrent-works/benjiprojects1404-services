@@ -69,6 +69,17 @@ test("poolWarning: 7 days after a rug alarm, or while drained below a quarter of
   assert.equal(A.poolWarning(null, 2000, { bdag: 10 }, 0), null, "too small to judge");
 });
 
+test("poolFunded: only when an empty pool gets real liquidity", () => {
+  const pool = { pair: "0xp", token: "0xt", symbol: "RTFL", lpLockedOrBurnedPct: 0 };
+  const a = A.poolFunded(pool, { bdag: 0, token: 0, price: 0 }, { bdag: 1812.5, token: 1106000, price: 0.0016388 });
+  assert.match(a.title, /POOL FUNDED: RTFL \/ BDAG/);
+  assert.match(a.lines[0], /BDAG and .* RTFL added/);
+  assert.match(a.lines[1], /0% so far/);
+  assert.equal(A.poolFunded(pool, { bdag: 5000, token: 1, price: 1 }, { bdag: 6000, token: 1, price: 1 }), null, "already funded");
+  assert.equal(A.poolFunded(pool, undefined, { bdag: 6000, token: 1, price: 1 }), null, "first ever reading: no alert");
+  assert.equal(A.poolFunded(pool, { bdag: 0, token: 0, price: 0 }, { bdag: 5, token: 1, price: 5 }), null, "dust");
+});
+
 test("fmt", () => {
   assert.equal(A.fmt(67654315), "67.65M"); assert.equal(A.fmt(12345.6), "12,346"); assert.equal(A.fmt(0.000748), "0.000748"); assert.equal(A.fmt(2.5), "2.5");
 });
