@@ -90,6 +90,9 @@ const save = (env, st) => env.DB.prepare("INSERT INTO state (k, v) VALUES ('main
 export async function run(env, now = Math.floor(Date.now() / 1000)) {
   const st = await load(env);
   st.health = st.health || {}; st.pools = st.pools || {}; st.cool = st.cool || {}; st.locks = st.locks || {}; st.tokens = st.tokens || {};
+  // Pool warnings for the Terminal: the highest BDAG side seen for each pool, and rug alarms raised. Seeded with
+  // MBSTAC's pool, drained on 9 Dec 2026 before this tracking existed (Reef Sonar posted "Price crash: MBSTAC").
+  st.peaks = st.peaks || {}; st.rugs = st.rugs || { "0x9510b3507ef693e5abda2a3a9482987f6cb50366": { at: 1796858732, what: "price crash" } };
   const out = [], errors = [];
   const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(name + ": " + (e && e.message || e)); } };
 
@@ -123,8 +126,10 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
         const r0 = big(w[0]), r1 = big(w[1]);
         const bdag = units(p.bdagIs0 ? r0 : r1, 18), token = units(p.bdagIs0 ? r1 : r0, p.decimals);
         const now_ = { bdag, token, price: token > 0 ? bdag / token : 0 };
-        const a = A.poolAlarm(p, st.pools[p.pair], now_, st.cool, now); if (a) out.push(a);
+        const a = A.poolAlarm(p, st.pools[p.pair], now_, st.cool, now);
+        if (a) { out.push(a); st.rugs[p.pair] = { at: now, what: a.title.startsWith("Liquidity") ? "liquidity pulled" : "price crash" }; }
         st.pools[p.pair] = now_;
+        st.peaks[p.pair] = Math.max(st.peaks[p.pair] || 0, bdag);
       });
     });
 
@@ -169,7 +174,9 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
     // 6. terminal stats for reefdex.fyi/terminal, worked out once a minute
     await step("terminal", async () => {
       await H.ensureSchema(env.DB);
-      await saveKey(env, "terminal", { ...(await H.terminal(env.DB, pairs, st.pools, now)), block: st.lastBlock || null }); // block: the latest block indexed
+      const t = await H.terminal(env.DB, pairs, st.pools, now);
+      for (const r of t.pools) r.warning = A.poolWarning(st.rugs[r.pair], st.peaks[r.pair], st.pools[r.pair], now);
+      await saveKey(env, "terminal", { ...t, block: st.lastBlock || null }); // block: the latest block indexed
     });
 
     // 7. Reef Lock: refresh the list hourly, then warn a day before each unlock
