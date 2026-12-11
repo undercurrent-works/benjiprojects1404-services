@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service status · Undercurrent Works</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&family=Spectral:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#0A1612;--sheet:#10201B;--ink:#E8EFEC;--muted:#9CB1A8;--rule:#22392F;--ok:#3FBF83;--warn:#E8B04A;--bad:#E5634D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Public Sans",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 16px 48px}
+h1{font:700 30px/1.15 Spectral,serif;margin:0 0 6px}
+.sub{color:var(--muted);margin:0 0 22px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+#overall{font-weight:600}
+button{background:var(--sheet);color:var(--ink);border:1px solid var(--rule);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer}
+.list{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:14px 16px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--muted)}
+.ok .dot{background:var(--ok);box-shadow:0 0 10px rgba(63,191,131,.5)}
+.warn .dot{background:var(--warn)}
+.bad .dot{background:var(--bad)}
+.name{font-weight:600}
+.what{color:var(--muted);font-size:13px}
+.detail{font-size:13px;text-align:right;color:var(--muted);max-width:220px}
+.ok .state{color:var(--ok)}.warn .state{color:var(--warn)}.bad .state{color:var(--bad)}
+.state{font-weight:600;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin-top:22px}
+@media (max-width:560px){.row{grid-template-columns:auto 1fr}.detail{grid-column:2;text-align:left;max-width:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Service status</h1>
+  <p class="sub">Every Undercurrent Works bot and data feed, checked from your browser. Green means it answered and its data is fresh.</p>
+  <div class="bar"><span id="overall">Checking…</span><button id="again" type="button">Check again</button></div>
+  <div class="list" id="list"></div>
+  <p class="note">Rechecks every minute while this page is open. Pelagic Sonar's alerts keep no state, so only its API is checked here; the Telegram channels are the place to see posts.</p>
+</main>
+<script>
+const now = () => Math.floor(Date.now() / 1000);
+const ago = (s) => s < 90 ? `${Math.max(0, Math.round(s))}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+const get = async (url) => {
+  const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+};
+// fresh: seconds before amber, stale: seconds before red
+const fresh = (age, okS, badS) => (age <= okS ? "ok" : age <= badS ? "warn" : "bad");
+const CHECKS = [
+  { name: "Reef Sonar", what: "Chain 1404 alerts bot (runs every minute)", run: async () => {
+      const j = await get("https://data.reefdex.fyi/");
+      const r = j.lastRun || {}, age = now() - (r.at || 0), errs = (r.errors || []).length;
+      const s = fresh(age, 180, 900);
+      return { s: s === "ok" && errs ? "warn" : s, d: `Last run ${ago(age)}` + (errs ? ` · ${errs} step error${errs > 1 ? "s" : ""}: ${r.errors[0]}` : "") };
+    } },
+  { name: "Reef Terminal feed", what: "Trades indexer behind the Terminal and Nodal Markets", run: async () => {
+      const j = await get("https://data.reefdex.fyi/api/terminal");
+      const age = now() - (j.updated || 0);
+      return { s: fresh(age, 180, 900), d: `Updated ${ago(age)} · block ${(j.block || 0).toLocaleString("en-GB")}` };
+    } },
+  { name: "Reef trading bar API", what: "Prices and 24h change for Reef and Nodal", run: async () => {
+      const j = await get("https://reefdex.fyi/api/v1/tickers");
+      const age = now() - Math.floor(Date.parse(j.updated) / 1000);
+      return { s: fresh(age, 900, 1800), d: `Updated ${ago(age)} · ${(j.tickers || []).length} pools` };
+    } },
+  { name: "Riptide", what: "Arc market monitor and Riptide Sonar alerts (every 5 minutes)", run: async () => {
+      const j = await get("https://riptide.benjiprojects1404.workers.dev/api/latest");
+      const ts = Math.max(0, ...(j.rows || []).map((r) => r.ts || 0)), age = now() - ts;
+      const errs = (j.rows || []).filter((r) => r.error).length;
+      const s = fresh(age, 600, 1800);
+      return { s: s === "ok" && errs ? "warn" : s, d: `Last check ${ago(age)}` + (errs ? ` · ${errs} row${errs > 1 ? "s" : ""} not available` : "") };
+    } },
+  { name: "Cadence", what: "MCP server for Arc and Chord OTC", run: async () => {
+      const j = await get("https://mcp.chordotc.com/");
+      return { s: "ok", d: `Answering · v${j.version || "?"} · ${(j.tools || []).length} tools` };
+    } },
+  { name: "Pelagic API", what: "Token checks for Elysium", run: async () => {
+      const j = await get("https://pelagic.fyi/api/v1/new");
+      const n = Array.isArray(j) ? j.length : (j.tokens || j.items || []).length;
+      return { s: "ok", d: `Answering${n ? ` · ${n} recent tokens` : ""}` };
+    } },
+];
+const list = document.getElementById("list");
+list.innerHTML = CHECKS.map((c, i) => `<div class="row" id="c${i}"><span class="dot"></span><div><div class="name">${c.name}</div><div class="what">${c.what}</div></div><div class="detail"><div class="state">Checking…</div><div class="d"></div></div></div>`).join("");
+async function runAll() {
+  const res = await Promise.all(CHECKS.map(async (c, i) => {
+    let out;
+    try { out = await c.run(); } catch (e) { out = { s: "bad", d: "No answer: " + (e.name === "TimeoutError" ? "timed out" : e.message) }; }
+    const el = document.getElementById("c" + i);
+    el.className = "row " + out.s;
+    el.querySelector(".state").textContent = out.s === "ok" ? "Working" : out.s === "warn" ? "Check" : "Down or stale";
+    el.querySelector(".d").textContent = out.d;
+    return out.s;
+  }));
+  const bad = res.filter((s) => s === "bad").length, warn = res.filter((s) => s === "warn").length;
+  document.getElementById("overall").textContent = bad ? `${bad} need${bad > 1 ? "" : "s"} attention` : warn ? `All answering · ${warn} to check` : "All systems working";
+}
+document.getElementById("again").onclick = runAll;
+runAll(); setInterval(runAll, 60000);
+</script>
+</body>
+</html>
