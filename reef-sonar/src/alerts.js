@@ -37,6 +37,19 @@ export function fmt(n) {
 }
 export const pct = (x) => (x * 100 >= 10 ? Math.round(x * 100) : +(x * 100).toFixed(1)) + "%";
 
+// ---------- Terminal warning badge ----------
+// A pool gets a warning for 7 days after a rug alarm (price crash or liquidity pulled), or while its BDAG side is
+// below a quarter of the most it has held (pools that once held at least MIN_POOL_BDAG in total). Returns null or
+// { kind: "crash" | "drained", text, at }.
+export const WARN_DAYS = 7, DRAIN_LEFT = 0.25;
+export function poolWarning(rug, peakBdag, nowPool, t) {
+  if (rug && t - rug.at < WARN_DAYS * 86400) return { kind: "crash", text: rug.what === "liquidity pulled" ? "Liquidity pulled" : "Price crashed", at: rug.at };
+  const b = nowPool && nowPool.bdag;
+  if (peakBdag * 2 >= RULES.MIN_POOL_BDAG && b >= 0 && b < peakBdag * DRAIN_LEFT)
+    return { kind: "drained", text: `Drained: ${Math.round((1 - b / peakBdag) * 100)}% of its BDAG gone`, at: null };
+  return null;
+}
+
 // ---------- pool alarms (from two reserve readings of the same pool) ----------
 // prev/now: { bdag, token, price } where price = BDAG per token. Returns an alert or null.
 export function poolAlarm(pool, prev, now, cool, t) {

@@ -60,6 +60,15 @@ test("Telegram buttons for a new pool", () => {
   assert.match(A.telegramText(a), /<a href/, "plain-link fallback for joined batches");
 });
 
+test("poolWarning: 7 days after a rug alarm, or while drained below a quarter of the peak", () => {
+  const day = 86400;
+  assert.equal(A.poolWarning({ at: 0, what: "price crash" }, 0, { bdag: 1 }, 2 * day).text, "Price crashed");
+  assert.equal(A.poolWarning({ at: 0, what: "price crash" }, 0, { bdag: 1 }, 8 * day), null);
+  assert.equal(A.poolWarning(null, 20000, { bdag: 4000 }, 0).kind, "drained");
+  assert.equal(A.poolWarning(null, 20000, { bdag: 6000 }, 0), null);
+  assert.equal(A.poolWarning(null, 2000, { bdag: 10 }, 0), null, "too small to judge");
+});
+
 test("fmt", () => {
   assert.equal(A.fmt(67654315), "67.65M"); assert.equal(A.fmt(12345.6), "12,346"); assert.equal(A.fmt(0.000748), "0.000748"); assert.equal(A.fmt(2.5), "2.5");
 });
