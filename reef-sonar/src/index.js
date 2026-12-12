@@ -1,3 +1,4 @@
+import * as C from "./checks.js";
 // Reef Sonar: alerts for BlockDAG chain 1404 (community side), posted to Telegram and Discord.
 // Every minute it reads the chain and posts: rug signals on Reef pools (price crash, liquidity pulled), new Reef pools
 // and Kitchen launches, big swaps, Handshake offers made and filled, Reef Lock locks, unlock warnings and withdrawals,
@@ -10,10 +11,11 @@
 import * as A from "./alerts.js";
 import * as H from "./history.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
+const ROUTER = "0xbd6fba41ab84292163a599510a12d6bf8b7ccc76";
 const FACTORY = "0x9603042044b6b1a1637c508f731ba01219142239";
 const KITCHENS = ["0xf30f5e4f46acae803815b82cfec5cd8fc77ef394", "0x0e331686ee029efaffc3a5cfda0ee3c7006f8a98"];
 const HANDSHAKE = "0xdf55ac60f6436cd06b221b4fd7252990efc5c040";
@@ -224,6 +226,28 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       await saveKey(env, "terminal", { ...t, block: st.lastBlock || null }); // block: the latest block indexed
     });
 
+    // 8. Live contract checks, hourly: the fuzz-tested rules, read from the real chain (see checks.js)
+    await step("live checks", async () => {
+      if (now - ((st.checks && st.checks.at) || 0) < 3600 || !pairs.length) return;
+      const bal = (tok, who) => call(tok, "0x70a08231" + who.slice(2).padStart(64, "0"));
+      const base = [call(WBDAG, SEL.totalSupply), { method: "eth_getBalance", params: [WBDAG, "latest"] },
+        { method: "eth_getBalance", params: [ROUTER, "latest"] }, bal(WBDAG, ROUTER)];
+      const per = pairs.flatMap((p) => [call(p.pair, SEL.getReserves), bal(WBDAG, p.pair), bal(p.token, p.pair)]);
+      const r = await rpc(base.concat(per));
+      if (r.slice(0, 4).some((x) => !x)) throw new Error("a check read failed");
+      const n = (h) => big(words(h)[0] || "0");
+      const pools = [];
+      pairs.forEach((p, i) => {
+        const [rs, bw, bt] = r.slice(4 + i * 3, 7 + i * 3);
+        if (!rs || !bw || !bt) return;
+        const w = words(rs), rBdag = big(p.bdagIs0 ? w[0] : w[1]), rTok = big(p.bdagIs0 ? w[1] : w[0]);
+        pools.push({ pair: p.pair, symbol: p.symbol, r0: rBdag, r1: rTok, b0: n(bw), b1: n(bt) });
+      });
+      const res = C.evaluate({ wbdagSupply: n(r[0]), wbdagBacking: BigInt(r[1]), routerBdag: BigInt(r[2]), routerWbdag: n(r[3]), pools });
+      st.checks = { at: now, ok: res.ok, pools: res.pools, fails: res.fails };
+      if (!res.ok) errors.push("live checks: " + res.fails.join("; "));
+    });
+
     // 7. Reef Lock: refresh the list hourly, then warn a day before each unlock
     await step("locks", async () => {
       if (now - (st.locksAt || 0) >= 3600) { await refreshLocks(st, pairs, now); st.locksAt = now; }
@@ -377,7 +401,7 @@ export default {
     } catch (e) { return J({ error: "data not ready yet" }, 10, 503); }
     const st = await load(env).catch(() => ({}));
     const d = destinations(env);
-    return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null,
+    return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
       pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
       history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
       api: ["/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…"],
