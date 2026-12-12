@@ -57,6 +57,14 @@ const CHECKS = [
       const s = fresh(age, 180, 900);
       return { s: s === "ok" && errs ? "warn" : s, d: `Last run ${ago(age)}` + (errs ? ` · ${errs} step error${errs > 1 ? "s" : ""}: ${r.errors[0]}` : "") };
     } },
+  { name: "Reef live contract checks", what: "Hourly: WBDAG fully backed, Router holds nothing, every pool holds its reserves", run: async () => {
+      const j = await get("https://data.reefdex.fyi/");
+      const c = j.liveChecks;
+      if (!c) return { s: "warn", d: "No check has run yet (runs hourly)" };
+      const age = now() - c.at;
+      if (!c.ok) return { s: "bad", d: `FAILED ${ago(age)}: ${c.fails[0]}` + (c.fails.length > 1 ? ` (+${c.fails.length - 1} more)` : "") };
+      return { s: fresh(age, 2 * 3600, 6 * 3600), d: `All rules held ${ago(age)} · ${c.pools} pools checked` };
+    } },
   { name: "Reef Terminal feed", what: "Trades indexer behind the Terminal and Nodal Markets", run: async () => {
       const j = await get("https://data.reefdex.fyi/api/terminal");
       const age = now() - (j.updated || 0);

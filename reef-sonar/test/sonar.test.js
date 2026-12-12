@@ -111,7 +111,10 @@ function fakeNet(world) {
       if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
       if (c.method === "eth_getBlockByNumber") return { timestamp: "0x" + (1_000_000 + parseInt(c.params[0], 16)).toString(16) };
       if (c.method === "eth_getTransactionByHash") return { from: "0x" + "9".repeat(40) };
+      if (c.method === "eth_getBalance") return c.params[0] === WBDAG ? "0x" + W(10n ** 24n) : "0x0"; // WBDAG backed, Router empty
       const { to, data } = c.params[0];
+      if (data.startsWith("0x70a08231")) return data.slice(34) === "bd6fba41ab84292163a599510a12d6bf8b7ccc76" ? "0x" + W(0) // Router holds no WBDAG
+        : "0x" + W(10n ** 30n);                                                                  // pools hold plenty
       if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
       if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves
       if (data.startsWith("0x75b99371")) return "0x" + W(32) + W(0);                       // locksForToken: none
