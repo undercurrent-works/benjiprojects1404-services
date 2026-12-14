@@ -62,3 +62,23 @@ test("trades: newest first, with side and tx", async () => {
   const t = (await H.trades(db, PAIR, 5)).trades;
   assert.equal(t.length, 5); assert.equal(t[0].block, 1179); assert.equal(t[0].tx, "0x179"); assert.ok(["buy", "sell"].includes(t[0].side));
 });
+
+test("scoreboard: swaps, traders, volume, fees and new pools per UTC day, plus this week vs last", async () => {
+  const now = Date.UTC(2026, 11, 14, 12) / 1000, db = d1(); await H.ensureSchema(db);
+  const day = (d, h) => Date.UTC(2026, 11, d, h) / 1000;
+  await H.store(db, [
+    { id: "0xa:1", pair: PAIR, block: 1, logi: 1, ts: day(14, 1), buy: 1, bdag: 1000, tok: 1, price: 1, trader: "0x1" },
+    { id: "0xb:1", pair: PAIR, block: 2, logi: 1, ts: day(14, 2), buy: 0, bdag: 500, tok: 1, price: 1, trader: "0x1" },
+    { id: "0xc:1", pair: PAIR, block: 3, logi: 1, ts: day(13, 9), buy: 1, bdag: 200, tok: 1, price: 1, trader: "0x2" },
+    { id: "0xd:1", pair: PAIR, block: 4, logi: 1, ts: day(3, 9), buy: 1, bdag: 300, tok: 1, price: 1, trader: "0x3" },
+  ]);
+  await db.prepare("INSERT INTO pools (pair, block, ts) VALUES (?1, 1, ?2)").bind(PAIR, day(13, 5)).run();
+  const s = await H.scoreboard(db, now, 30);
+  assert.equal(s.reef.daily.length, 30);
+  const d14 = s.reef.daily.at(-1), d13 = s.reef.daily.at(-2);
+  assert.deepEqual(d14, { day: "2026-12-14", swaps: 2, traders: 1, volumeBDAG: 1500, feesBDAG: 4.5, newPools: 0 });
+  assert.equal(d13.newPools, 1); assert.equal(d13.traders, 1);
+  assert.deepEqual(s.reef.total, { swaps: 4, traders: 3, volumeBDAG: 2000, feesBDAG: 6, pools: 1, since: day(3, 9) });
+  assert.equal(s.reef.week.this.swaps, 3); assert.equal(s.reef.week.last.swaps, 1);
+  assert.equal(s.reef.week.this.traders, 2);
+});

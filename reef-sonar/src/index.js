@@ -11,7 +11,7 @@ import * as C from "./checks.js";
 import * as A from "./alerts.js";
 import * as H from "./history.js";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -381,6 +381,23 @@ async function deliver(dests, alerts, errors) {
   return posted;
 }
 
+// Chain-wide counts from the BlockDAG explorer, with how far behind the chain it is. When it's well behind, its
+// counts aren't today's, so the scoreboard shows them as "catching up" rather than as current.
+const EXPLORER = "https://explorer.east.bdag-us.org";
+export const SYNC_SLACK = 20000; // blocks (about half an hour at today's block time)
+export async function chainWide(chainBlock, fetchImpl = fetch) {
+  try {
+    const r = await fetchImpl(EXPLORER + "/api/v2/stats", { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return { source: EXPLORER, available: false };
+    const j = await r.json(), indexed = Number(j.total_blocks) || null;
+    const behind = chainBlock && indexed ? Math.max(0, chainBlock - indexed) : null;
+    return { source: EXPLORER, available: true, indexedBlock: indexed, chainBlock, behindBlocks: behind,
+      inSync: behind !== null && behind <= SYNC_SLACK,
+      totalTransactions: Number(j.total_transactions) || null, totalAddresses: Number(j.total_addresses) || null,
+      avgBlockTimeMs: Number(j.average_block_time) || null };
+  } catch (_) { return { source: EXPLORER, available: false }; }
+}
+
 export default {
   async scheduled(_event, env, ctx) { ctx.waitUntil(run(env).then((r) => console.log("run", JSON.stringify(r)))); },
   async fetch(req, env) {
@@ -398,13 +415,18 @@ export default {
         const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
         await H.ensureSchema(env.DB); return J(await H.trades(env.DB, pair, Number(q.get("limit")) || 50), 15);
       }
+      if (url.pathname === "/api/scoreboard") {
+        await H.ensureSchema(env.DB);
+        const [board, st0] = await Promise.all([H.scoreboard(env.DB, now, Number(q.get("days")) || 30), load(env).catch(() => ({}))]);
+        return J({ ...board, chainWide: await chainWide(st0.lastBlock || null) }, 300);
+      }
     } catch (e) { return J({ error: "data not ready yet" }, 10, 503); }
     const st = await load(env).catch(() => ({}));
     const d = destinations(env);
     return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
       pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
       history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
-      api: ["/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…"],
+      api: ["/api/scoreboard?days=30", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…"],
       posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
       { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
   },
