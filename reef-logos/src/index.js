@@ -9,8 +9,9 @@
 //   POST /profile/1404/<token>       { profile: { description, website, x, telegram }, time, signature }
 //   POST /cto/1404/<token>/claim     { time, signature }    community takeover claim (see profile.js for the rules)
 //   POST /cto/1404/<token>/cancel    { time, signature }    creator, admin or claimant ends a claim or takeover
-// A logo or profile can be set by the wallet that made the token with the Kitchen, the token's owner(), an admin,
-// or the holder managing it after a community takeover.
+// A logo or profile can be set by the wallet that made the token with the Kitchen, the wallet that deployed the
+// token contract (from the explorer), the token's owner(), an admin, or the holder managing it after a community
+// takeover.
 // The wallet signs a plain-text message (no transaction, no gas). Nothing here holds funds or keys.
 import { verifyMessage, getAddress } from "ethers";
 import { checkImage, setMessage, removeMessage } from "./image.js";
@@ -22,7 +23,8 @@ const KITCHENS = ["0xf30f5e4f46acae803815b82cfec5cd8fc77ef394", "0x0e331686ee029
 const SEL = { tokensByCreator: "0xdd961859", owner: "0x8da5cb5b", isKitchenToken: "0x5819ad16", balanceOf: "0x70a08231", totalSupply: "0x18160ddd", getPair: "0xe6a43905" };
 const REEF_FACTORY = "0x9603042044b6b1a1637c508f731ba01219142239", WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
 const BURN = ["0x0000000000000000000000000000000000000000", "0x000000000000000000000000000000000000dead"];
-const TERMINAL = "https://data.reefdex.fyi/api/terminal"; // Reef Sonar: every Reef pool with its creation time
+const TERMINAL = "https://data.reefdex.fyi/api/terminal";
+const EXPLORERS = ["https://explorer.east.bdag-us.org/api/v2"]; // Blockscout: records who deployed every contract // Reef Sonar: every Reef pool with its creation time
 const MAX_AGE = 15 * 60; // a signature is good for 15 minutes
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" };
@@ -60,8 +62,26 @@ export async function authority(signer, token, env) {
   }
   const o = await call(t, SEL.owner).catch(() => null);
   if (o && o.length === 66 && "0x" + o.slice(26) === s) return "token owner";
+  if (env && env.LOGOS) { const d = await deployer(env, t); if (d && d === s) return "token deployer"; }
   const cto = env && env.LOGOS ? await env.LOGOS.get(`cto:${CHAIN}:${t}`, "json") : null;
   if (cto && cto.activeSince && cto.claimant === s) return "community manager";
+  return null;
+}
+
+// The wallet that deployed a token contract, from the explorer (Dec 2026). So a creator whose token has no owner()
+// (or renounced it) can still manage its logo and profile, wherever its pool was made. Cached for good once found:
+// a contract's deployer never changes.
+export async function deployer(env, token) {
+  const k = `deployer:${CHAIN}:${token}`, hit = await env.LOGOS.get(k);
+  if (hit) return hit;
+  for (const api of EXPLORERS) {
+    try {
+      const r = await fetch(`${api}/addresses/${token}`, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) continue;
+      const j = await r.json(), d = String(j.creator_address_hash || "").toLowerCase();
+      if (isAddr(d)) { await env.LOGOS.put(k, d); return d; }
+    } catch { /* explorer slow: try the next, or report none */ }
+  }
   return null;
 }
 
@@ -169,7 +189,7 @@ async function handle(req, env) {
   let signer;
   try { signer = verifyMessage(message, body.signature); } catch { return json({ error: "signature doesn't match" }, 400); }
   const why = await authority(signer, token, env);
-  if (!why) return json({ error: `${getAddress(signer)} didn't make this token with the Kitchen and isn't its owner, so it can't set its logo` }, 403);
+  if (!why) return json({ error: `${getAddress(signer)} didn't make or deploy this token and isn't its owner, so it can't set its logo. If you deployed it, the explorer may be slow: try again shortly.` }, 403);
 
   await creatorActivity(env, token, why, signer);
   const idx = await index(env);
@@ -211,7 +231,7 @@ async function profileRoutes(req, env, p, token) {
     if (!signer) return json({ error: "signature doesn't match" }, 400);
     await takeover(env, token);
     const why = await authority(signer, token, env);
-    if (!why) return json({ error: `${getAddress(signer)} can't set this token's profile: it didn't make the token, isn't its owner and doesn't manage it after a community takeover` }, 403);
+    if (!why) return json({ error: `${getAddress(signer)} can't set this token's profile: it didn't make or deploy the token, isn't its owner and doesn't manage it after a community takeover. If you deployed it, the explorer may be slow: try again shortly.` }, 403);
     await creatorActivity(env, token, why, signer);
     const stored = { ...c.profile, by: signer, as: why, at: now };
     await env.LOGOS.put(`profile:${CHAIN}:${token}`, JSON.stringify(stored));
@@ -246,7 +266,7 @@ async function profileRoutes(req, env, p, token) {
     const why = signer === cto.claimant ? "claimant" : await authority(signer, token, env);
     if (!why || why === "community manager") return json({ error: `${getAddress(signer)} can't cancel this: only the creator, the token owner, an admin or the claimant can` }, 403);
     await env.LOGOS.delete(`cto:${CHAIN}:${token}`);
-    if (why === "kitchen creator" || why === "token owner") await env.LOGOS.put(`last:${CHAIN}:${token}`, String(now));
+    if (why === "kitchen creator" || why === "token owner" || why === "token deployer") await env.LOGOS.put(`last:${CHAIN}:${token}`, String(now));
     await addLog(env, token, { at: now, by: signer, what: `takeover ${cto.activeSince ? "ended" : "claim cancelled"} (${why})` });
     return json({ ok: true, token, cancelledBy: getAddress(signer), as: why });
   }

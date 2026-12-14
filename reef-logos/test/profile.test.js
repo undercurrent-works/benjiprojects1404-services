@@ -35,13 +35,16 @@ function kv() { const m = new Map(); return { m,
   async get(k, t) { const v = m.get(k); if (!v) return null; return t === "json" ? JSON.parse(v.value) : v.value; },
   async getWithMetadata(k) { const v = m.get(k); return v ? { value: v.value, metadata: v.metadata } : { value: null, metadata: null }; },
   async put(k, value, o) { m.set(k, { value, metadata: o && o.metadata }); }, async delete(k) { m.delete(k); } }; }
-const creator = Wallet.createRandom(), holder = Wallet.createRandom(), minnow = Wallet.createRandom(), admin = Wallet.createRandom();
+const deployerW = Wallet.createRandom(), creator = Wallet.createRandom(), holder = Wallet.createRandom(), minnow = Wallet.createRandom(), admin = Wallet.createRandom();
 const TOKEN = "0x2222222222222222222222222222222222222222", PAIR = "0x3333333333333333333333333333333333333333";
 const KITCHEN = "0xf30f5e4f46acae803815b82cfec5cd8fc77ef394";
 const E = 10n ** 18n;
 const chain = { created: 0, balances: {} };
 const enc = (t, v) => AbiCoder.defaultAbiCoder().encode(t, v);
+const DEPLOYED = "0x4444444444444444444444444444444444444444";
 globalThis.fetch = async (url, init) => {
+  if (String(url).includes("/api/v2/addresses/")) return String(url).toLowerCase().endsWith(DEPLOYED)
+    ? new Response(JSON.stringify({ creator_address_hash: deployerW.address })) : new Response(JSON.stringify({ creator_address_hash: null }));
   if (String(url).includes("/api/terminal")) return new Response(JSON.stringify({ pools: [{ token: TOKEN, created: chain.created }] }));
   const { params } = JSON.parse(init.body); const { to, data } = params[0]; const arg = "0x" + data.slice(34, 74);
   let r = enc(["uint256"], [0n]);
@@ -117,3 +120,13 @@ test("a claim lapses if the holding drops during the notice", async () => {
   assert.equal(j.takeover, null);
   assert.ok(j.log.some((e) => /lapsed/.test(e.what)));
 });
+
+test("the wallet that deployed a token can set its profile, even without owner()", async () => {
+  const t = now(), prof = { description: "Deployed by me", website: "", x: "", telegram: "" }, c = cleanProfile(prof).profile;
+  let [s, j] = await post(`/profile/1404/${DEPLOYED}`, { profile: prof, time: t, signature: await deployerW.signMessage(profileMessage("1404", DEPLOYED, c, t)) });
+  assert.equal(s, 200, JSON.stringify(j)); assert.equal(j.profile.as, "token deployer");
+  assert.equal(env.LOGOS.m.get(`deployer:1404:${DEPLOYED}`).value, deployerW.address.toLowerCase()); // cached
+  [s] = await post(`/profile/1404/${DEPLOYED}`, { profile: prof, time: t, signature: await stranger2.signMessage(profileMessage("1404", DEPLOYED, c, t)) });
+  assert.equal(s, 403);
+});
+const stranger2 = Wallet.createRandom();
