@@ -171,3 +171,13 @@ test("decodes a real TokenServed log from chain 1404 (S2Rtokens, Kitchen v2)", a
   assert.equal(str(data, 0), "studio2rocks"); assert.equal(str(data, 1), "S2Rtokens");
   assert.equal(units(big(w[2]), 18), 1_000_000); assert.equal(units(big(w[4]), 18), 1_000_000);
 });
+
+test("chainWide: explorer counts, flagged out of sync when far behind the chain", async () => {
+  const { chainWide, SYNC_SLACK } = await import("../src/index.js");
+  const fake = (blocks) => async () => ({ ok: true, json: async () => ({ total_blocks: String(blocks), total_transactions: "7659818", total_addresses: "155969", average_block_time: 98.0 }) });
+  const ok = await chainWide(34_000_000, fake(34_000_000 - 100));
+  assert.equal(ok.inSync, true); assert.equal(ok.totalTransactions, 7659818); assert.equal(ok.avgBlockTimeMs, 98);
+  const lag = await chainWide(34_394_997, fake(33_936_121));
+  assert.equal(lag.inSync, false); assert.equal(lag.behindBlocks, 458876); assert.ok(lag.behindBlocks > SYNC_SLACK);
+  assert.deepEqual(await chainWide(1, async () => { throw new Error("down"); }), { source: "https://explorer.east.bdag-us.org", available: false });
+});

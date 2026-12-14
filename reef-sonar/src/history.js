@@ -146,3 +146,39 @@ export async function trades(db, pair, limit) {
   const r = await db.prepare("SELECT id, block, ts, buy, bdag, tok, price, trader FROM swaps WHERE pair = ?1 ORDER BY block DESC, logi DESC LIMIT ?2").bind(pair, n).all();
   return { pair, unit: "BDAG", trades: (r.results || []).map((x) => ({ tx: x.id.split(":")[0], block: x.block, ts: x.ts, side: x.buy ? "buy" : "sell", bdag: x.bdag, tok: x.tok, price: x.price, trader: x.trader })) };
 }
+
+// ---------- scoreboard: real use, day by day (no prices) ----------
+// Days are UTC calendar days. Volume is the BDAG side of each Reef swap; fees are Reef's 0.30% of that.
+export const FEE = 0.003;
+export async function scoreboard(db, now, days = 30) {
+  const n = Math.max(7, Math.min(90, days || 30)), today = Math.floor(now / 86400), from = (today - n + 1) * 86400;
+  const [perDay, poolsPerDay, total, totalPools, wk] = await db.batch([
+    db.prepare("SELECT ts / 86400 AS d, COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol FROM swaps WHERE ts >= ?1 GROUP BY d").bind(from),
+    db.prepare("SELECT ts / 86400 AS d, COUNT(*) AS pools FROM pools WHERE ts >= ?1 GROUP BY d").bind(from),
+    db.prepare("SELECT COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol, MIN(ts) AS since FROM swaps"),
+    db.prepare("SELECT COUNT(*) AS pools FROM pools"),
+    db.prepare(`SELECT CASE WHEN ts >= ?1 THEN 'this' ELSE 'last' END AS w, COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol
+      FROM swaps WHERE ts >= ?2 GROUP BY w`).bind(now - 7 * 86400, now - 14 * 86400),
+  ]);
+  const P = new Map((poolsPerDay.results || []).map((r) => [Number(r.d), r.pools]));
+  const S = new Map((perDay.results || []).map((r) => [Number(r.d), r]));
+  const r2 = (x) => Math.round((x || 0) * 100) / 100;
+  const series = [];
+  for (let d = today - n + 1; d <= today; d++) {
+    const s = S.get(d) || {};
+    series.push({ day: new Date(d * 86400000).toISOString().slice(0, 10), swaps: s.swaps || 0, traders: s.traders || 0,
+      volumeBDAG: r2(s.vol), feesBDAG: r2((s.vol || 0) * FEE), newPools: P.get(d) || 0 });
+  }
+  const W = Object.fromEntries((wk.results || []).map((r) => [r.w, { swaps: r.swaps, traders: r.traders, volumeBDAG: r2(r.vol), feesBDAG: r2((r.vol || 0) * FEE) }]));
+  const zero = { swaps: 0, traders: 0, volumeBDAG: 0, feesBDAG: 0 };
+  const t = (total.results || [])[0] || {};
+  return {
+    chain: 1404, unit: "BDAG", updated: now, days: n,
+    reef: {
+      total: { swaps: t.swaps || 0, traders: t.traders || 0, volumeBDAG: r2(t.vol), feesBDAG: r2((t.vol || 0) * FEE),
+        pools: ((totalPools.results || [])[0] || {}).pools || 0, since: t.since || null },
+      week: { this: W.this || zero, last: W.last || zero },
+      daily: series,
+    },
+  };
+}
