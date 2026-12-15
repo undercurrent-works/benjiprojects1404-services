@@ -181,3 +181,24 @@ test("chainWide: explorer counts, flagged out of sync when far behind the chain"
   assert.equal(lag.inSync, false); assert.equal(lag.behindBlocks, 458876); assert.ok(lag.behindBlocks > SYNC_SLACK);
   assert.deepEqual(await chainWide(1, async () => { throw new Error("down"); }), { source: "https://explorer.east.bdag-us.org", available: false });
 });
+
+test("weekly race: different buyers this week, Monday to Monday UTC; repeat buys and sells don't add", async () => {
+  const H = await import("../src/history.js");
+  // Wed 16 Dec 2026 12:00 UTC; that week starts Mon 14 Dec 00:00 UTC
+  const now = Date.UTC(2026, 11, 16, 12) / 1000, mon = Date.UTC(2026, 11, 14) / 1000;
+  assert.equal(H.weekStart(now), mon);
+  assert.equal(H.weekStart(mon), mon, "Monday midnight starts its own week");
+  const db = d1(); await H.ensureSchema(db);
+  let i = 0;
+  const sw = (pair, trader, ts, buy = 1, bdag = 100) => ({ id: "0xt" + i++ + ":0", pair, block: i, logi: 0, ts, buy, bdag, tok: 1, price: 1, trader });
+  await H.store(db, [
+    sw("0xaaa", "0x1", mon + 10), sw("0xaaa", "0x1", mon + 20), sw("0xaaa", "0x1", mon + 30, 1, 9_999), // one wallet, three buys
+    sw("0xbbb", "0x2", mon + 10), sw("0xbbb", "0x3", mon + 20), sw("0xbbb", "0x4", mon + 30, 0),       // two buyers and a seller
+    sw("0xccc", "0x5", mon - 100), sw("0xccc", "0x6", mon - 200),                                       // last week only
+  ]);
+  const r = await H.race(db, now);
+  assert.equal(r.week.from, mon);
+  assert.deepEqual(r.week.rows.map((x) => [x.pair, x.buyers]), [["0xbbb", 2], ["0xaaa", 1]]);
+  assert.equal(r.week.rows[1].buys, 3); assert.equal(r.week.rows[1].boughtBDAG, 10_199);
+  assert.deepEqual(r.lastWeek.rows.map((x) => [x.pair, x.buyers]), [["0xccc", 2]]);
+});

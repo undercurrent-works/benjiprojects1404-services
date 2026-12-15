@@ -28,6 +28,7 @@ a minute, down to Reef's first block (22,286,446, 24 Sep 2026), then stops. Serv
 |---|---|
 | `/api/scoreboard?days=30` | real use, day by day (no prices): Reef swaps, traders, BDAG volume, fees and new pools per UTC day, this week vs last, all-time totals; plus chain-wide counts from the BlockDAG explorer with whether it is in sync with the chain |
 | `/api/terminal` | every Reef pool: price, change over 5m/1h/4h/24h, volume, buys/sells, liquidity, FDV, LP locked or burned, age (refreshed each minute) |
+| `/api/race?limit=30` | the weekly Kitchen race: for each Reef pool, how many different wallets bought it this week (Monday 00:00 UTC to Monday), with buys and BDAG bought; plus last week's final order. Sells and repeat buys by the same wallet don't add |
 | `/api/candles?pair=0x…&tf=5m\|15m\|1h\|4h\|1d&limit=300` | OHLC candles in BDAG, each opening at the previous close, with volume |
 | `/api/trades?pair=0x…&limit=50` | the latest trades in a pool, newest first |
 
