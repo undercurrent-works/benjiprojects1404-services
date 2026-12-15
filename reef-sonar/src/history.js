@@ -182,3 +182,19 @@ export async function scoreboard(db, now, days = 30) {
     },
   };
 }
+
+// ---------- weekly Kitchen race (Dec 2026) ----------
+// Weeks run Monday 00:00 UTC to Monday 00:00 UTC. A pool's score is how many DIFFERENT wallets bought it that
+// week (the wallet that sent the transaction), so one wallet buying again and again only counts once; BDAG spent
+// on buys breaks ties. Sells don't count. The site keeps only Kitchen tokens.
+export function weekStart(now) { const d = Math.floor(now / 86400); return (d - ((d + 3) % 7)) * 86400; } // 1 Jan 1970 was a Thursday
+export async function race(db, now, limit = 30) {
+  const n = Math.max(1, Math.min(100, limit || 30)), from = weekStart(now), prev = from - 7 * 86400;
+  const q = db.prepare(`SELECT pair, COUNT(DISTINCT trader) AS buyers, COUNT(*) AS buys, SUM(bdag) AS bought FROM swaps
+    WHERE buy = 1 AND trader IS NOT NULL AND ts >= ?1 AND ts < ?2 GROUP BY pair ORDER BY buyers DESC, bought DESC LIMIT ?3`);
+  const [cur, last] = await db.batch([q.bind(from, now + 1, n), q.bind(prev, from, n)]);
+  const r2 = (x) => Math.round((x || 0) * 100) / 100;
+  const rows = (r) => (r.results || []).map((x) => ({ pair: x.pair, buyers: x.buyers, buys: x.buys, boughtBDAG: r2(x.bought) }));
+  return { chain: 1404, unit: "BDAG", updated: now, rule: "different wallets that bought this week; BDAG bought breaks ties",
+    week: { from, to: from + 7 * 86400, rows: rows(cur) }, lastWeek: { from: prev, to: from, rows: rows(last) } };
+}
