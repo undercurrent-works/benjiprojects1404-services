@@ -1,0 +1,8 @@
+{
+  "name": "pq-keytool",
+  "private": true,
+  "type": "module",
+  "description": "Makes an ML-DSA-65 post-quantum key pair for Circle's PQ Registry. Runs offline.",
+  "scripts": { "keygen": "node keygen.mjs" },
+  "dependencies": { "@noble/post-quantum": "0.7.1" }
+}
