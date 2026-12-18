@@ -198,3 +198,21 @@ export async function race(db, now, limit = 30) {
   return { chain: 1404, unit: "BDAG", updated: now, rule: "different wallets that bought this week; BDAG bought breaks ties",
     week: { from, to: from + 7 * 86400, rows: rows(cur) }, lastWeek: { from: prev, to: from, rows: rows(last) } };
 }
+
+// ---------- early buyers (Dec 2026) ----------
+// Wallets that bought a pool in its first few blocks: the pool's own block (block 0, the same block it was made,
+// usually a bundled or bot buy) and the next `span - 1` blocks (about half a second each). One row per wallet,
+// with what it bought in that window. The Kitchen shows this on token pages so buyers can see who got in first.
+export async function early(db, pair, span = 10) {
+  const n = Math.max(1, Math.min(100, span || 10));
+  const pool = await db.prepare("SELECT block, ts FROM pools WHERE pair = ?1").bind(pair).first();
+  if (!pool || pool.block == null) return { pair, pool: null, span: n, buyers: [] };
+  const r = await db.prepare(`SELECT trader, MIN(block) AS first, COUNT(*) AS buys, SUM(bdag) AS bdag, SUM(tok) AS tok FROM swaps
+    WHERE pair = ?1 AND buy = 1 AND trader IS NOT NULL AND block >= ?2 AND block < ?3 GROUP BY trader ORDER BY first, bdag DESC LIMIT 50`)
+    .bind(pair, pool.block, pool.block + n).all();
+  const r2 = (x) => Math.round((x || 0) * 100) / 100;
+  const buyers = (r.results || []).map((x) => ({ trader: x.trader, block: x.first - pool.block, buys: x.buys, bdag: r2(x.bdag), tok: x.tok }));
+  return { pair, unit: "BDAG", pool: { block: pool.block, ts: pool.ts }, span: n,
+    rule: `buys in the pool's first ${n} blocks; block 0 is the block the pool was made`,
+    sameBlock: buyers.filter((b) => b.block === 0).length, buyers };
+}

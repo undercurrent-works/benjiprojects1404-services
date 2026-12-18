@@ -82,3 +82,16 @@ test("scoreboard: swaps, traders, volume, fees and new pools per UTC day, plus t
   assert.equal(s.reef.week.this.swaps, 3); assert.equal(s.reef.week.last.swaps, 1);
   assert.equal(s.reef.week.this.traders, 2);
 });
+
+test("early: wallets that bought in the pool's first blocks, block 0 = the pool's own block", async () => {
+  const db = d1(); await H.ensureSchema(db);
+  await db.prepare("INSERT INTO pools (pair, block, ts) VALUES (?1, ?2, ?3)").bind(PAIR, 100, 1000).run();
+  const row = (id, block, buy, bdag, trader) => ({ id, pair: PAIR, block, logi: 1, ts: 1000 + block, buy, bdag, tok: bdag * 10, price: 0.1, trader });
+  await H.store(db, [row("0x1:1", 100, 1, 500, "0xbot"), row("0x2:1", 101, 1, 50, "0xbot"), row("0x3:1", 104, 1, 20, "0xa"),
+    row("0x4:1", 103, 0, 99, "0xs"), row("0x5:1", 120, 1, 70, "0xlate")]);
+  const r = await H.early(db, PAIR, 10);
+  assert.deepEqual(r.pool, { block: 100, ts: 1000 });
+  assert.equal(r.sameBlock, 1);
+  assert.deepEqual(r.buyers.map((b) => [b.trader, b.block, b.buys, b.bdag]), [["0xbot", 0, 2, 550], ["0xa", 4, 1, 20]], "sells and later buys are left out");
+  assert.deepEqual((await H.early(db, "0x" + "b".repeat(40))).buyers, []);
+});
