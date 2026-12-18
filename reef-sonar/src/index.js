@@ -11,7 +11,7 @@ import * as C from "./checks.js";
 import * as A from "./alerts.js";
 import * as H from "./history.js";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -415,6 +415,10 @@ export default {
         const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
         await H.ensureSchema(env.DB); return J(await H.trades(env.DB, pair, Number(q.get("limit")) || 50), 15);
       }
+      if (url.pathname === "/api/early") {
+        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+        await H.ensureSchema(env.DB); return J(await H.early(env.DB, pair, Number(q.get("blocks")) || 10), 120);
+      }
       if (url.pathname === "/api/race") {
         await H.ensureSchema(env.DB);
         const [r, term] = await Promise.all([H.race(env.DB, now, Number(q.get("limit")) || 30), loadKey(env, "terminal").catch(() => null)]);
@@ -434,7 +438,7 @@ export default {
     return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
       pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
       history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
-      api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…"],
+      api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
       posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
       { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
   },
