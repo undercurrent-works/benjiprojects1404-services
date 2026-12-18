@@ -18,8 +18,8 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | `arc_quote` | Real Uniswap v3 quote (buy or sell) for cirBTC, EURC, WETH or ARGUS, incl. pool fee and slippage |
 | `riptide_latest` | Riptide's latest price-gap check (Arc vs Coinbase, ARGUS v3 vs v4) after fees |
 | `riptide_rug_alarms` | Riptide's rug-alarm events (sudden price drops, liquidity pulled) |
-| `crescent_payment_link` | A Crescent link that lets anyone pay an exact amount straight to an address |
-| `crescent_check_payment` | Whether that payment has arrived (via the Arc explorer) |
+| `crescent_payment_link` | A Crescent payment link or invoice (line items, due date) that anyone can pay straight to an address; same link format as the Crescent page |
+| `crescent_check_payment` | Whether one or up to 20 Crescent links are paid, unpaid or overdue, with part payments and overpayments flagged (via the Arc explorer) |
 | `chord_offers` | Open Chord OTC offers, newest first: price, token (listed or not), private taker, expiry, fillable right now |
 | `chord_offer` | One offer by id, plus what a taker must approve first |
 | `chord_stats` | Chord OTC usage from the chain (v1, v2, v2.1): fills and USDC volume by month, offers made, active wallets, repeat wallets and repeat counterparties, each fill with maker, taker and tx. Optional `exclude` list. Also at `GET /stats?exclude=0x..,0x..` |

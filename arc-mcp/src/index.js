@@ -1,3 +1,4 @@
+import { CRESCENT_SYMS, makeLink, parseLink, matchLink } from "./crescent.js";
 // Arc MCP: a read-only Model Context Protocol server for Circle's Arc mainnet (chain 5042).
 // It lets an AI assistant (Claude, ChatGPT, Cursor...) read Arc balances, quote Uniswap pools, read Riptide's
 // price gaps and rug alarms, make Crescent payment links and check whether a payment arrived.
@@ -12,7 +13,7 @@
 import { chordStats } from "./stats.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.5.1" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.6.0" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -51,10 +52,24 @@ const TOKENS = {
   QCAD:    { addr: "0xd70c2fa4232e054b373efaea98e4138511c2a309", dec: 6 },
   ZARU:    { addr: "0xe205b4e7ac03e3f7b2060c3edf2171aa7126c0d5", dec: 18 },
   KRW1:    { addr: "0x303dbb88ba14626c7a927e983b73267c575315f7", dec: 18 },
+  XAUm:    { addr: "0x178b01f61cbea1d2a5581fe1621be607835ec349", dec: 18 },
 };
 const QUOTABLE = Object.keys(TOKENS).filter(k => TOKENS[k].v3Fee);
 
 // ---------- helpers ----------
+// A recipient's incoming transfers of one token, newest first, back to `fromBlock` (up to 4 pages of 50).
+async function transfersTo(to, token, fromBlock) {
+  const rows = []; let next = "";
+  for (let page = 0; page < 4; page++) {
+    const r = await fetch(`${EXPLORER}/api/v2/addresses/${to}/token-transfers?type=ERC-20&filter=to&token=${token}${next}`, { headers: EXPLORER_HEADERS });
+    if (!r.ok) throw new Error("explorer " + r.status);
+    const j = await r.json(), items = j.items || [];
+    rows.push(...items);
+    if (!j.next_page_params || !items.length || Number(items[items.length - 1].block_number) < fromBlock) break;
+    next = "&" + new URLSearchParams(Object.entries(j.next_page_params).map(([k, v]) => [k, String(v)])).toString();
+  }
+  return rows;
+}
 const isAddr = a => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
 const word = v => BigInt(v).toString(16).padStart(64, "0");
 const addrWord = a => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
@@ -257,39 +272,43 @@ const TOOLS = [
   },
   {
     name: "crescent_payment_link",
-    description: "Make a Crescent payment link: whoever opens it can pay `amount` of `token` straight to `to` on Arc mainnet (no contract in between), and the page shows when the payment arrives. Only builds the link; nothing is signed or sent.",
+    description: "Make a Crescent payment link or invoice on Arc mainnet. Whoever opens it pays the token straight to `to` (no contract in between) and the page shows when it's paid. Give `amount` for a simple link, or `invoice` with line items for a printable invoice (the total is worked out from the items). The payer is asked for amount_to_pay, which adds a tiny unique tag (under a hundredth of a cent) so each link's payment can be told apart. Only builds the link; nothing is signed or sent.",
     inputSchema: { type: "object", properties: {
-      to: { type: "string", description: "Recipient Arc address" }, token: { type: "string", enum: Object.keys(TOKENS), description: "Token to be paid in" },
-      amount: { type: "string", description: "Decimal amount, e.g. 25 or 12.5" }, note: { type: "string", maxLength: 120, description: "Optional note shown to the payer, e.g. an invoice number" } }, required: ["to", "token", "amount"] },
+      to: { type: "string", description: "Recipient Arc address" }, token: { type: "string", enum: CRESCENT_SYMS.filter(s => TOKENS[s]), description: "Token to be paid in (USDC or EURC for most invoices)" },
+      amount: { type: "string", description: "Decimal amount, e.g. 25 or 12.5. Optional with an invoice (must match its total if given)" },
+      note: { type: "string", maxLength: 120, description: "Optional note shown to the payer" },
+      invoice: { type: "object", description: "Optional: make it an invoice", properties: {
+        number: { type: "string", maxLength: 24 }, from: { type: "string", maxLength: 80, description: "Who is billing" }, bill_to: { type: "string", maxLength: 80, description: "Who is billed" },
+        due: { type: "string", description: "Due date, YYYY-MM-DD" },
+        items: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { description: { type: "string", maxLength: 80 }, qty: { type: "string", description: "Decimal, default 1" }, price: { type: "string", description: "Decimal unit price in the token" } }, required: ["description", "price"] } } },
+        required: ["items"] } }, required: ["to", "token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
-    async run({ to, token, amount, note }, env) {
-      if (!isAddr(to)) throw new Error("to must be a 0x address");
-      const t = TOKENS[token]; if (!t) throw new Error("unknown token");
-      const amt = toUnits(amount, t.dec); if (amt === 0n) throw new Error("amount must be above zero");
+    async run(args, env) {
+      if (args.amount == null && !args.invoice) throw new Error("give an amount, or an invoice with items");
       const block = parseInt(await rpc(env, "eth_blockNumber", []), 16);
-      const q = new URLSearchParams({ to, t: token, a: fromUnits(amt, t.dec), b: String(block) });
-      if (note) q.set("n", String(note).slice(0, 120));
-      return { link: CRESCENT + "?" + q.toString(), from_block: block, check_with: "crescent_check_payment" };
+      const tag = 1 + (crypto.getRandomValues(new Uint8Array(1))[0] % 99);
+      return { ...makeLink(args, TOKENS, { block, tag, today: new Date().toISOString().slice(0, 10) }), check_with: "crescent_check_payment" };
     },
   },
   {
     name: "crescent_check_payment",
-    description: "Check whether a payment of exactly `amount` `token` has reached `to` on Arc mainnet, optionally only counting transfers from `from_block` on (the `b` in a Crescent link). Uses the Arc explorer.",
+    description: "Check whether Crescent payment links or invoices on Arc mainnet have been paid. Pass `link` (one Crescent URL) or `links` (up to 20). Each comes back paid (with the transaction), unpaid, or overdue (an invoice past its due date), plus any other payments that arrived since the link was made that look like a part payment, an overpayment or a payment without the link's tag, for a person to settle. Read-only; uses the Arc explorer.",
     inputSchema: { type: "object", properties: {
-      to: { type: "string", description: "Recipient Arc address from the payment link" }, token: { type: "string", enum: Object.keys(TOKENS), description: "Token the link asks for" }, amount: { type: "string", description: "Exact decimal amount the link asks for" },
-      from_block: { type: "integer", minimum: 0, description: "Optional: only look at transfers from this Arc block on (the link's b= value)" } }, required: ["to", "token", "amount"] },
+      link: { type: "string", description: "A Crescent payment link (https://chordotc.com/crescent/?to=…)" },
+      links: { type: "array", maxItems: 20, items: { type: "string" }, description: "Several Crescent links at once" } } },
     annotations: { readOnlyHint: true, openWorldHint: true },
-    async run({ to, token, amount, from_block = 0 }) {
-      if (!isAddr(to)) throw new Error("to must be a 0x address");
-      const t = TOKENS[token]; if (!t) throw new Error("unknown token");
-      const want = toUnits(amount, t.dec).toString();
-      const r = await fetch(`${EXPLORER}/api/v2/addresses/${to}/token-transfers?type=ERC-20&filter=to&token=${t.addr}`, { headers: EXPLORER_HEADERS });
-      if (!r.ok) throw new Error("explorer " + r.status);
-      const j = await r.json();
-      const hit = (j.items || []).find(i => i.to?.hash?.toLowerCase() === to.toLowerCase() && i.token?.address_hash?.toLowerCase() === t.addr
-        && i.total?.value === want && Number(i.block_number) >= from_block);
-      return hit ? { paid: true, tx: `${EXPLORER}/tx/${hit.transaction_hash}`, from: hit.from?.hash, at: hit.timestamp, block: hit.block_number }
-        : { paid: false, note: "No matching transfer among the address's latest transfers of this token." };
+    async run({ link, links }) {
+      const list = [...(link ? [link] : []), ...(Array.isArray(links) ? links : [])].slice(0, 20);
+      if (!list.length) throw new Error("give link or links");
+      const parsed = list.map(l => { try { return { link: l, L: parseLink(l, TOKENS) }; } catch (e) { return { link: l, error: e.message }; } });
+      // one explorer read per recipient and token, shared by every link that needs it
+      const cache = new Map();
+      const rowsFor = L => { const k = L.to + L.addr; if (!cache.has(k)) cache.set(k, transfersTo(L.to, L.addr, Math.min(...parsed.filter(p => p.L && p.L.to + p.L.addr === k).map(p => p.L.block)))); return cache.get(k); };
+      const today = new Date().toISOString().slice(0, 10);
+      const results = await Promise.all(parsed.map(async p => p.error ? { link: p.link, status: "error", error: p.error }
+        : { link: p.link, ...matchLink(p.L, await rowsFor(p.L), EXPLORER, today) }));
+      const count = s => results.filter(r => r.status === s).length;
+      return { checked: results.length, paid: count("paid"), unpaid: count("unpaid"), overdue: count("overdue"), results };
     },
   },
   {
