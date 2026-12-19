@@ -11,9 +11,10 @@ import { CRESCENT_SYMS, makeLink, parseLink, matchLink } from "./crescent.js";
 // cost a fraction of a cent each, paid by the agent in USDC on Arc through x402 (see x402.js).
 
 import { chordStats } from "./stats.js";
+import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.6.0" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.0" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -711,8 +712,10 @@ async function httpPaid(req, env, url) {
 const RPC_FOR_SWEEP = env => env.ARC_RPC_URL || ARC_RPC;
 
 export default {
-  async fetch(req, env0) {
+  async fetch(req, env0, ctx) {
     const url = new URL(req.url);
+    // Crescent page helpers (Workers AI): own CORS, answered before the general OPTIONS reply.
+    if (url.pathname.startsWith("/crescent/")) return crescentAI(req, env0, url, ctx);
     const env = Object.assign(Object.create(env0), { COUNTRY: (req.cf && req.cf.country) || null });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === "/" && req.method === "GET") {
