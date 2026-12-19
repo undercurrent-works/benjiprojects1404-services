@@ -100,3 +100,11 @@ test("POST /crescent/parse falls back to plain mode when JSON mode is refused", 
   assert.equal((await res.json()).amount, "25");
   assert.equal(calls.length, 2);
 });
+
+test("POST /crescent/parse moves to the next model when one is retired", async () => {
+  const models = [];
+  const env = { AI: { async run(model, input) { models.push(model); if (models.length === 1) throw new Error("5028: model was deprecated"); return { response: { token: "USDC", amount: "9", invoice: null } }; } } };
+  const res = await worker.fetch(post("/crescent/parse", { text: "9 usdc please", today: TODAY }, undefined, "9.9.9.8"), env);
+  assert.equal((await res.json()).amount, "9");
+  assert.notEqual(models[0], models[1]);
+});

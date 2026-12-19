@@ -9,7 +9,9 @@
 
 import { CRESCENT_SYMS } from "./crescent.js";
 
-export const PARSE_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+// First that works is used: if Cloudflare retires a model (as it did llama-3.1-8b in 2026), the next one takes over.
+export const PARSE_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/mistralai/mistral-small-3.1-24b-instruct"];
+export const PARSE_MODEL = PARSE_MODELS[0];
 export const TRANSLATE_MODEL = "@cf/meta/m2m100-1.2b";
 export const LANGS = { es: "spanish", pt: "portuguese", fr: "french", de: "german", it: "italian", zh: "chinese", ja: "japanese",
   ko: "korean", th: "thai", vi: "vietnamese", id: "indonesian", tr: "turkish", ar: "arabic", ru: "russian", hi: "hindi" };
@@ -106,11 +108,15 @@ export async function crescentAI(req, env, url, ctx) {
     const messages = [{ role: "system", content: PARSE_SYSTEM(today) }, { role: "user", content: text }];
     // JSON mode first (the model must answer in this shape); if Workers AI refuses it, ask again in plain mode and
     // pull the JSON out of the text. Either way cleanParse checks every field.
-    let r, why = "";
-    try { r = await env.AI.run(PARSE_MODEL, { messages, max_tokens: 700, temperature: 0, response_format: { type: "json_schema", json_schema: PARSE_SCHEMA } }); }
-    catch (e) { why = String(e && e.message || e).slice(0, 160); }
-    if (!r) try { r = await env.AI.run(PARSE_MODEL, { messages, max_tokens: 700, temperature: 0 }); }
-    catch (e) { return json({ error: "The AI step failed. Try again, or fill the form by hand.", detail: (why + " | " + String(e && e.message || e)).slice(0, 320) }, 502, origin); }
+    let r, why = [];
+    const gone = e => /5028|deprecat|not found|no such model|5007/i.test(String(e && e.message || e));
+    for (const model of PARSE_MODELS) {
+      try { r = await env.AI.run(model, { messages, max_tokens: 700, temperature: 0, response_format: { type: "json_schema", json_schema: PARSE_SCHEMA } }); break; }
+      catch (e) { why.push(String(e && e.message || e).slice(0, 100)); if (gone(e)) continue; }
+      try { r = await env.AI.run(model, { messages, max_tokens: 700, temperature: 0 }); break; }
+      catch (e) { why.push(String(e && e.message || e).slice(0, 100)); }
+    }
+    if (!r) return json({ error: "The AI step failed. Try again, or fill the form by hand.", detail: why.join(" | ").slice(0, 400) }, 502, origin);
     return json(cleanParse(r && r.response, today), 200, origin);
   }
 
