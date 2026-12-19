@@ -145,13 +145,12 @@ export async function crescentAI(req, env, url, ctx) {
     const texts = (Array.isArray(body.texts) ? body.texts : []).slice(0, 22).map(t => clean(t, 120));
     if (!texts.some(Boolean)) return json({ texts: texts }, 200, origin);
     // Same invoice opened again -> answered from Cloudflare's cache, no AI used.
-    const key = new Request("https://cache.crescent/translate/" + to + "/" + await sha(JSON.stringify(texts)));
+    const key = new Request("https://cache.crescent/translate/v2/" + to + "/" + await sha(JSON.stringify(texts)));
     const cache = typeof caches !== "undefined" ? caches.default : null;
     const hit = cache && await cache.match(key).catch(() => null);
     if (hit) return json(await hit.json(), 200, origin, { "x-cache": "hit" });
     try {
-      const out = await Promise.all(texts.map(t => !t || !/\p{L}/u.test(t) ? t
-        : env.AI.run(TRANSLATE_MODEL, { text: t, source_lang: "en", target_lang: to }).then(r => clean(r && r.translated_text, 200) || t)));
+      const out = await translateTexts(env, texts, to);
       const res = { to, texts: out };
       if (cache) { const p = cache.put(key, new Response(JSON.stringify(res), { headers: { "cache-control": "public, max-age=2592000" } })); ctx?.waitUntil ? ctx.waitUntil(p) : await p.catch(() => {}); }
       return json(res, 200, origin);
@@ -163,4 +162,30 @@ export async function crescentAI(req, env, url, ctx) {
 async function sha(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Invoice lines are short and full of trade words and acronyms ("SEO work", "Hosting"), which a plain translation
+// model gets wrong (it turned "SEO" into "sofa"). So the LLM translates the whole list at once, told to keep
+// acronyms, names and codes as they are. If that fails or comes back the wrong shape, each line goes through the
+// translation model instead, and lines that are only acronyms, codes or numbers are never sent at all.
+export const keepAsIs = t => !t || !/\p{L}/u.test(t) || /^[\s\d\p{P}\p{S}]*(?:[A-Z0-9][A-Z0-9&.\/-]{1,9}[\s\d\p{P}\p{S}]*)+$/u.test(t);
+export const TRANSLATE_SYSTEM = (lang) => `Translate each line of an invoice from English into ${lang}. They are line items and a short note.
+Keep acronyms (SEO, PC, UI, API, NFT), brand and product names, people's and company names, codes and numbers exactly as written.
+Use the normal business words a ${lang} invoice would use. Reply with JSON only: {"texts": [...]} with exactly one string per input line, same order.`;
+export async function translateTexts(env, texts, to) {
+  const idx = texts.map((t, i) => keepAsIs(t) ? -1 : i).filter(i => i >= 0);
+  const out = texts.slice();
+  if (!idx.length) return out;
+  const src = idx.map(i => texts[i]);
+  for (const model of PARSE_MODELS) {
+    try {
+      const r = await env.AI.run(model, { messages: [{ role: "system", content: TRANSLATE_SYSTEM(LANGS[to]) }, { role: "user", content: JSON.stringify({ texts: src }) }],
+        max_tokens: 1200, temperature: 0, response_format: { type: "json_schema", json_schema: { type: "object", properties: { texts: { type: "array", items: { type: "string" } } }, required: ["texts"] } } });
+      let o = r && r.response; if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); o = m ? JSON.parse(m[0]) : null; }
+      const got = o && Array.isArray(o.texts) ? o.texts : null;
+      if (got && got.length === src.length && got.every(x => typeof x === "string" && x.trim())) { idx.forEach((i, k) => { out[i] = clean(got[k], 200); }); return out; }
+    } catch {}
+  }
+  await Promise.all(idx.map(async i => { try { const r = await env.AI.run(TRANSLATE_MODEL, { text: texts[i], source_lang: "en", target_lang: to }); out[i] = clean(r && r.translated_text, 200) || texts[i]; } catch {} }));
+  return out;
 }
