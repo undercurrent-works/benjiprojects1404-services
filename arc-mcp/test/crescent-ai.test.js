@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { cleanParse, plainNumber, limited, tokenFrom } from "../src/crescent-ai.js";
+import { cleanParse, plainNumber, limited, tokenFrom, keepAsIs } from "../src/crescent-ai.js";
 
 const TODAY = "2026-12-19";
 const post = (path, body, origin = "https://chordotc.com", ip = "1.2.3.4") => new Request("https://mcp.chordotc.com" + path,
@@ -75,15 +75,24 @@ test("POST /crescent/parse refuses other sites and empty text", async () => {
   assert.equal((await worker.fetch(post("/crescent/parse", { text: "pay me 5" }, undefined, "9.9.9.4"), {})).status, 503);
 });
 
-test("POST /crescent/translate translates words, leaves numbers, checks the language", async () => {
+test("POST /crescent/translate: one LLM call for the list, acronym-only lines never sent, checks the language", async () => {
   const calls = [];
-  const env = { AI: fakeAI(i => ({ translated_text: "ES:" + i.text }), calls) };
-  const res = await worker.fetch(post("/crescent/translate", { to: "es", texts: ["Logo design", "", "2026-12"] }, undefined, "9.9.9.5"), env);
+  const env = { AI: fakeAI(i => { const src = JSON.parse(i.messages[1].content).texts; return { response: { texts: src.map(t => "ES:" + t) } }; }, calls) };
+  const res = await worker.fetch(post("/crescent/translate", { to: "es", texts: ["SEO work", "", "2026-12", "SEO", "PC / UI"] }, undefined, "9.9.9.5"), env);
   const j = await res.json();
-  assert.deepEqual(j.texts, ["ES:Logo design", "", "2026-12"]);
+  assert.deepEqual(j.texts, ["ES:SEO work", "", "2026-12", "SEO", "PC / UI"]);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].input.target_lang, "es");
+  assert.match(calls[0].input.messages[0].content, /Spanish/i);
+  assert.match(calls[0].input.messages[0].content, /SEO/);
   assert.equal((await worker.fetch(post("/crescent/translate", { to: "xx", texts: ["a"] }, undefined, "9.9.9.6"), env)).status, 400);
+});
+
+test("translate falls back to the translation model when the LLM answer is the wrong shape", async () => {
+  const calls = [];
+  const env = { AI: { async run(model, input) { calls.push(model); if (input.messages) return { response: { texts: ["only one"] } }; return { translated_text: "T:" + input.text }; } } };
+  const res = await worker.fetch(post("/crescent/translate", { to: "th", texts: ["Logo design", "Hosting"] }, undefined, "9.9.9.9"), env);
+  assert.deepEqual((await res.json()).texts, ["T:Logo design", "T:Hosting"]);
+  assert.ok(calls.includes("@cf/meta/m2m100-1.2b"));
 });
 
 test("OPTIONS on /crescent/ answers with Crescent's CORS", async () => {
@@ -140,4 +149,9 @@ test("cleanParse warns when a simple request has no amount", () => {
 test("cleanParse: an invoice carries no extra note", () => {
   const r = cleanParse({ token: "USDC", note: "Ben", invoice: { bill_to: "Ben, Undercurrent Works", items: [{ description: "PC work", qty: "1", price: "50" }] } }, TODAY, "invoice ben USDC50 for pc work");
   assert.equal(r.note, ""); assert.equal(r.invoice.bill_to, "Ben, Undercurrent Works");
+});
+
+test("keepAsIs: acronyms, codes and numbers aren't translated; words are", () => {
+  for (const t of ["SEO", "PC / UI", "API-2", "2026-12", "", "#42"]) assert.equal(keepAsIs(t), true, t);
+  for (const t of ["SEO work", "Hosting", "Logo design", "Seo"]) assert.equal(keepAsIs(t), false, t);
 });
