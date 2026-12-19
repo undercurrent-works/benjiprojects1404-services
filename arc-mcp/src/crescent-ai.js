@@ -38,6 +38,12 @@ Use an invoice only when the sentence names a client, items, an invoice number o
 "price" is the price of ONE unit; "qty" is how many. Work out dates like "in 14 days" or "end of January" from today.
 Never invent a wallet address, a client, or numbers the sentence doesn't give.`;
 
+const str = { type: "string" };
+export const PARSE_SCHEMA = { type: "object", properties: { token: str, amount: str, note: str,
+  invoice: { type: ["object", "null"], properties: { number: str, from: str, bill_to: str, due: str,
+    items: { type: "array", items: { type: "object", properties: { description: str, qty: str, price: str }, required: ["description", "price"] } } } } },
+  required: ["token", "amount", "invoice"] };
+
 // Takes whatever the model said and keeps only what's valid. Returns { token, amount, note, invoice, warnings }.
 export function cleanParse(raw, today) {
   let o = raw;
@@ -97,11 +103,15 @@ export async function crescentAI(req, env, url, ctx) {
     const text = clean(body && body.text, 500);
     if (text.length < 3) return json({ error: "Describe the payment in a sentence." }, 400, origin);
     const today = realDate(body.today) ? body.today : new Date().toISOString().slice(0, 10);
-    try {
-      const r = await env.AI.run(PARSE_MODEL, { messages: [{ role: "system", content: PARSE_SYSTEM(today) }, { role: "user", content: text }],
-        max_tokens: 700, temperature: 0, response_format: { type: "json_object" } });
-      return json(cleanParse(r && r.response, today), 200, origin);
-    } catch (e) { return json({ error: "The AI step failed. Try again, or fill the form by hand." }, 502, origin); }
+    const messages = [{ role: "system", content: PARSE_SYSTEM(today) }, { role: "user", content: text }];
+    // JSON mode first (the model must answer in this shape); if Workers AI refuses it, ask again in plain mode and
+    // pull the JSON out of the text. Either way cleanParse checks every field.
+    let r, why = "";
+    try { r = await env.AI.run(PARSE_MODEL, { messages, max_tokens: 700, temperature: 0, response_format: { type: "json_schema", json_schema: PARSE_SCHEMA } }); }
+    catch (e) { why = String(e && e.message || e).slice(0, 160); }
+    if (!r) try { r = await env.AI.run(PARSE_MODEL, { messages, max_tokens: 700, temperature: 0 }); }
+    catch (e) { return json({ error: "The AI step failed. Try again, or fill the form by hand.", detail: (why + " | " + String(e && e.message || e)).slice(0, 320) }, 502, origin); }
+    return json(cleanParse(r && r.response, today), 200, origin);
   }
 
   if (url.pathname === "/crescent/translate") {
