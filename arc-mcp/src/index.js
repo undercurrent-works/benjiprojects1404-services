@@ -14,7 +14,7 @@ import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.3" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.4" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
