@@ -91,3 +91,12 @@ test("OPTIONS on /crescent/ answers with Crescent's CORS", async () => {
   assert.equal(res.status, 204);
   assert.equal(res.headers.get("access-control-allow-methods"), "POST, OPTIONS");
 });
+
+test("POST /crescent/parse falls back to plain mode when JSON mode is refused", async () => {
+  const calls = [];
+  const env = { AI: { async run(model, input) { calls.push(input); if (input.response_format) throw new Error("JSON Mode couldn't be met"); return { response: 'Here: {"token":"USDC","amount":"25","note":"logo"}' }; } } };
+  const res = await worker.fetch(post("/crescent/parse", { text: "25 dollars for the logo", today: TODAY }, undefined, "9.9.9.7"), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).amount, "25");
+  assert.equal(calls.length, 2);
+});
