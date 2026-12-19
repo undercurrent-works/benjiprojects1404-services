@@ -38,6 +38,7 @@ Today is ${today}. Reply with JSON only, no other words:
 Rules: dollars, USD or "usdc" mean USDC; euros or EUR mean EURC; gold means XAUm; bitcoin or BTC means cirBTC; ether or ETH means WETH.
 Use an invoice only when the sentence names a client, items, an invoice number or a due date; then put every charge in items and leave amount "".
 "price" is the price of ONE unit; "qty" is how many. Work out dates like "in 14 days" or "end of January" from today.
+Write amounts in words as numbers: half = 0.5, a quarter = 0.25, two hundred = 200. The note is a few words about what it is for, not the whole sentence.
 Never invent a wallet address, a client, or numbers the sentence doesn't give.`;
 
 const str = { type: "string" };
@@ -85,7 +86,7 @@ export function cleanParse(raw, today, userText = "") {
   }
   if (!out.invoice) {
     out.amount = plainNumber(o.amount);
-    if (!out.amount && Array.isArray(inv?.items)) warnings.push("No amount found; type it in.");
+    if (!out.amount) warnings.push("No amount found; type it in.");
   }
   if (!out.token) out.warnings.push("No token named; USDC is selected. Change it if needed.");
   if (!out.token) out.token = "USDC";

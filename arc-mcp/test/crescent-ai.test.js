@@ -123,3 +123,7 @@ test("tokenFrom reads the token from the person's words; the user's words beat t
   assert.equal(cleanParse({ token: "N/A -> XAUm", amount: "0.5" }, TODAY, "half an ounce for the watch").token, "XAUm");
   assert.equal(cleanParse({ token: "hUSDC", amount: "1" }, TODAY, "1 for the logo").token, "USDC");
 });
+
+test("cleanParse warns when a simple request has no amount", () => {
+  assert.ok(cleanParse({ token: "XAUm", amount: "" }, TODAY, "some gold for the watch").warnings.some(w => w.includes("No amount")));
+});
