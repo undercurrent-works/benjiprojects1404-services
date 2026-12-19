@@ -167,3 +167,11 @@ test("langFrom and repeat warning: read from the person's words (seen live: 'in 
   assert.ok(r.warnings.some(w => w.includes("can't repeat")));
   assert.ok(!cleanParse({ token: "USDC", amount: "5" }, TODAY, "Monthly SEO work 5 usdc").warnings.some(w => w.includes("repeat")));
 });
+
+test("tokenFrom: Australian dollars and Brazilian reais", () => {
+  assert.equal(tokenFrom("invoice 500 australian dollars for design"), "AUDF");
+  assert.equal(tokenFrom("200 AUD"), "AUDF");
+  assert.equal(tokenFrom("1000 reais para o site"), "BRLA");
+  assert.equal(tokenFrom("300 BRL"), "BRLA");
+  assert.equal(tokenFrom("the real deal for 50 dollars"), "USDC");
+});

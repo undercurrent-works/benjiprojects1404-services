@@ -7,7 +7,7 @@
 
 export const CRESCENT = "https://chordotc.com/crescent/";
 // The tokens Crescent's page accepts (its TOKENS list), by the symbol written in links.
-export const CRESCENT_SYMS = ["USDC", "EURC", "WETH", "cirBTC", "LINK", "VIRTUAL", "XAUm", "ARGUS", "ARCUS", "GBPA", "MXNB", "QCAD", "ZARU", "KRW1"];
+export const CRESCENT_SYMS = ["USDC", "EURC", "WETH", "cirBTC", "LINK", "VIRTUAL", "XAUm", "ARGUS", "ARCUS", "GBPA", "MXNB", "QCAD", "ZARU", "KRW1", "AUDF", "BRLA"];
 
 const isAddr = a => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
