@@ -1,0 +1,93 @@
+// Crescent's AI helpers: whatever the model says is cleaned and checked before the page sees it.
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/index.js";
+import { cleanParse, plainNumber, limited } from "../src/crescent-ai.js";
+
+const TODAY = "2026-12-19";
+const post = (path, body, origin = "https://chordotc.com", ip = "1.2.3.4") => new Request("https://mcp.chordotc.com" + path,
+  { method: "POST", headers: { "content-type": "application/json", origin, "cf-connecting-ip": ip }, body: JSON.stringify(body) });
+const fakeAI = (answer, calls = []) => ({ async run(model, input) { calls.push({ model, input }); return typeof answer === "function" ? answer(input) : answer; } });
+
+test("plainNumber keeps plain amounts and strips symbols", () => {
+  assert.equal(plainNumber("1,250.00"), "1250");
+  assert.equal(plainNumber("$40"), "40");
+  assert.equal(plainNumber("40 USDC"), "40");
+  assert.equal(plainNumber(12.5), "12.5");
+  assert.equal(plainNumber("-5"), "");
+  assert.equal(plainNumber("abc"), "");
+  assert.equal(plainNumber("007"), "7");
+});
+
+test("cleanParse: an invoice is kept, the amount comes from items", () => {
+  const r = cleanParse(JSON.stringify({ token: "eurc", amount: "999", invoice: { number: "UW-9", bill_to: "Acme Ltd", due: "2027-01-02",
+    items: [{ description: "Logo design", qty: "3", price: "€60" }, { description: "Hosting", qty: "", price: "12.50" }] } }), TODAY);
+  assert.equal(r.token, "EURC");
+  assert.equal(r.amount, "");
+  assert.deepEqual(r.invoice.items, [{ description: "Logo design", qty: "3", price: "60" }, { description: "Hosting", qty: "1", price: "12.5" }]);
+  assert.equal(r.invoice.due, "2027-01-02");
+  assert.deepEqual(r.warnings, []);
+});
+
+test("cleanParse: unknown token, bad date and missing prices are flagged, not passed on", () => {
+  const r = cleanParse({ token: "DOGE", invoice: { due: "2027-02-30", items: [{ description: "Work", price: "" }] } }, TODAY);
+  assert.equal(r.token, "USDC");
+  assert.equal(r.invoice.due, "");
+  assert.ok(r.warnings.some(w => w.includes("DOGE")));
+  assert.ok(r.warnings.some(w => w.includes("due date")));
+  assert.ok(r.warnings.some(w => w.includes("no price")));
+});
+
+test("cleanParse: a simple request, junk around the JSON, at most 20 items, text capped", () => {
+  const r = cleanParse('Sure! {"token":"USDC","amount":"25","note":"' + "x".repeat(300) + '"}', TODAY);
+  assert.equal(r.amount, "25"); assert.equal(r.note.length, 120); assert.equal(r.invoice, null);
+  const many = cleanParse({ token: "USDC", invoice: { items: Array.from({ length: 30 }, (_, i) => ({ description: "i" + i, price: "1" })) } }, TODAY);
+  assert.equal(many.invoice.items.length, 20);
+  assert.equal(cleanParse("not json at all", TODAY).token, "USDC");
+});
+
+test("cleanParse never carries an address or extra fields", () => {
+  const r = cleanParse({ token: "USDC", amount: "5", to: "0x1111111111111111111111111111111111111111", evil: "<script>" }, TODAY);
+  assert.deepEqual(Object.keys(r).sort(), ["amount", "invoice", "note", "token", "warnings"]);
+});
+
+test("limited: allows max per window then blocks", () => {
+  for (let i = 0; i < 3; i++) assert.equal(limited("k", 3, 1000, 10), false);
+  assert.equal(limited("k", 3, 1000, 20), true);
+  assert.equal(limited("k", 3, 1000, 2000), false);
+});
+
+test("POST /crescent/parse uses the model and returns cleaned fields", async () => {
+  const calls = [];
+  const env = { AI: fakeAI({ response: { token: "USDC", amount: "", invoice: { bill_to: "Craig", items: [{ description: "Website", qty: "1", price: "500" }] } } }, calls) };
+  const res = await worker.fetch(post("/crescent/parse", { text: "Invoice Craig 500 dollars for the website", today: TODAY }, undefined, "9.9.9.1"), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://chordotc.com");
+  const j = await res.json();
+  assert.equal(j.invoice.bill_to, "Craig");
+  assert.match(calls[0].input.messages[0].content, /Today is 2026-12-19/);
+});
+
+test("POST /crescent/parse refuses other sites and empty text", async () => {
+  const env = { AI: fakeAI({ response: "{}" }) };
+  assert.equal((await worker.fetch(post("/crescent/parse", { text: "pay me 5" }, "https://evil.example", "9.9.9.2"), env)).status, 403);
+  assert.equal((await worker.fetch(post("/crescent/parse", { text: "" }, undefined, "9.9.9.3"), env)).status, 400);
+  assert.equal((await worker.fetch(post("/crescent/parse", { text: "pay me 5" }, undefined, "9.9.9.4"), {})).status, 503);
+});
+
+test("POST /crescent/translate translates words, leaves numbers, checks the language", async () => {
+  const calls = [];
+  const env = { AI: fakeAI(i => ({ translated_text: "ES:" + i.text }), calls) };
+  const res = await worker.fetch(post("/crescent/translate", { to: "es", texts: ["Logo design", "", "2026-12"] }, undefined, "9.9.9.5"), env);
+  const j = await res.json();
+  assert.deepEqual(j.texts, ["ES:Logo design", "", "2026-12"]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].input.target_lang, "es");
+  assert.equal((await worker.fetch(post("/crescent/translate", { to: "xx", texts: ["a"] }, undefined, "9.9.9.6"), env)).status, 400);
+});
+
+test("OPTIONS on /crescent/ answers with Crescent's CORS", async () => {
+  const res = await worker.fetch(new Request("https://mcp.chordotc.com/crescent/parse", { method: "OPTIONS", headers: { origin: "https://chordotc.com" } }), {});
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+});

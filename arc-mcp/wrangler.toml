@@ -17,3 +17,7 @@ crons = ["17 3 * * 1"]
 [[services]]
 binding = "RIPTIDE"
 service = "riptide"
+
+# Workers AI (free daily allowance): Crescent's "describe it" box and invoice translations.
+[ai]
+binding = "AI"

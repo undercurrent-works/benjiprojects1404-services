@@ -1,0 +1,132 @@
+// Two small AI helpers for Crescent's page (chordotc.com/crescent/), run on Cloudflare Workers AI (free allowance).
+//
+//   POST /crescent/parse      { text, today? }            -> invoice fields drawn from one sentence
+//   POST /crescent/translate  { texts: [...], to: "es" }  -> the same texts in another language
+//
+// The AI only suggests. Everything it returns is checked here (token in Crescent's list, plain numbers, at most 20
+// items, real dates) and the page shows it in the normal form for the person to check before a link is made.
+// It never chooses the address that gets paid: that always comes from the person's own wallet or typing.
+
+import { CRESCENT_SYMS } from "./crescent.js";
+
+export const PARSE_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+export const TRANSLATE_MODEL = "@cf/meta/m2m100-1.2b";
+export const LANGS = { es: "spanish", pt: "portuguese", fr: "french", de: "german", it: "italian", zh: "chinese", ja: "japanese",
+  ko: "korean", th: "thai", vi: "vietnamese", id: "indonesian", tr: "turkish", ar: "arabic", ru: "russian", hi: "hindi" };
+export const ALLOWED_ORIGINS = ["https://chordotc.com", "https://www.chordotc.com"];
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const NUM = /^\d+(\.\d{1,18})?$/;
+const clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const realDate = d => DATE.test(d) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+// "1,250.00" / "$40" / "40 USDC" -> "1250" / "40"; anything else -> ""
+export function plainNumber(v) {
+  if (typeof v === "number") v = Number.isFinite(v) && v >= 0 ? String(v) : "";
+  let s = String(v ?? "").replace(/[$€£¥,\s]/g, "").replace(/[a-z]+$/i, "");
+  if (!NUM.test(s)) return "";
+  s = s.replace(/^0+(?=\d)/, "");
+  if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
+  return s;
+}
+
+export const PARSE_SYSTEM = (today) => `You turn one sentence about getting paid into JSON for a crypto payment link or invoice.
+Today is ${today}. Reply with JSON only, no other words:
+{"token": one of ${JSON.stringify(CRESCENT_SYMS)} or "", "amount": "number as text" or "", "note": "short note" or "",
+ "invoice": null or {"number": "", "from": "", "bill_to": "", "due": "YYYY-MM-DD" or "", "items": [{"description": "", "qty": "1", "price": "number as text"}]}}
+Rules: dollars, USD or "usdc" mean USDC; euros or EUR mean EURC; gold means XAUm; bitcoin or BTC means cirBTC; ether or ETH means WETH.
+Use an invoice only when the sentence names a client, items, an invoice number or a due date; then put every charge in items and leave amount "".
+"price" is the price of ONE unit; "qty" is how many. Work out dates like "in 14 days" or "end of January" from today.
+Never invent a wallet address, a client, or numbers the sentence doesn't give.`;
+
+// Takes whatever the model said and keeps only what's valid. Returns { token, amount, note, invoice, warnings }.
+export function cleanParse(raw, today) {
+  let o = raw;
+  if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); try { o = m ? JSON.parse(m[0]) : {}; } catch { o = {}; } }
+  if (!o || typeof o !== "object") o = {};
+  const warnings = [];
+  const sym = CRESCENT_SYMS.find(s => s.toLowerCase() === clean(o.token, 12).toLowerCase()) || "";
+  if (o.token && !sym) warnings.push(`"${clean(o.token, 12)}" isn't a token Crescent takes; pick one.`);
+  const out = { token: sym, amount: "", note: clean(o.note, 120), invoice: null, warnings };
+  const inv = o.invoice && typeof o.invoice === "object" ? o.invoice : null;
+  if (inv) {
+    const items = (Array.isArray(inv.items) ? inv.items : []).slice(0, 20).map(r => ({
+      description: clean(r && r.description, 60), qty: plainNumber(r && r.qty) || "1", price: plainNumber(r && r.price),
+    })).filter(r => r.description || r.price);
+    if (items.some(r => !r.price || Number(r.price) === 0)) warnings.push("Some items have no price yet; fill them in.");
+    if (items.some(r => r.qty.split(".")[1]?.length > 6)) for (const r of items) r.qty = String(+Number(r.qty).toFixed(6));
+    let due = clean(inv.due, 10);
+    if (due && !realDate(due)) { warnings.push("The due date couldn't be read; set it by hand."); due = ""; }
+    else if (due && due < today) warnings.push("The due date is in the past.");
+    if (items.length) out.invoice = { number: clean(inv.number, 24), from: clean(inv.from, 80), bill_to: clean(inv.bill_to, 80), due, items };
+  }
+  if (!out.invoice) {
+    out.amount = plainNumber(o.amount);
+    if (!out.amount && Array.isArray(inv?.items)) warnings.push("No amount found; type it in.");
+  }
+  if (!out.token) out.warnings.push("No token named; USDC is selected. Change it if needed.");
+  if (!out.token) out.token = "USDC";
+  return out;
+}
+
+// ---- rate limits (per isolate, best effort): 20 parses and 40 translations per IP per 10 minutes ----
+const hits = new Map();
+export function limited(key, max, windowMs = 600000, now = Date.now()) {
+  const h = (hits.get(key) || []).filter(t => now - t < windowMs);
+  if (h.length >= max) { hits.set(key, h); return true; }
+  h.push(now); hits.set(key, h);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k);
+  return false;
+}
+
+const corsFor = origin => ({ "access-control-allow-origin": ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+  "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", vary: "origin" });
+const json = (body, status, origin, extra = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...corsFor(origin), ...extra } });
+
+export async function crescentAI(req, env, url, ctx) {
+  const origin = req.headers.get("origin") || "";
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsFor(origin) });
+  if (req.method !== "POST") return json({ error: "POST only" }, 405, origin);
+  // Only Crescent's own page (or local testing with no browser origin, e.g. curl) may spend the AI allowance.
+  if (origin && !ALLOWED_ORIGINS.includes(origin) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return json({ error: "not allowed from this site" }, 403, origin);
+  if (!env.AI) return json({ error: "AI isn't switched on for this server" }, 503, origin);
+  const ip = req.headers.get("cf-connecting-ip") || "local";
+  let body; try { body = await req.json(); } catch { return json({ error: "send JSON" }, 400, origin); }
+
+  if (url.pathname === "/crescent/parse") {
+    if (limited("p:" + ip, 20)) return json({ error: "Too many tries. Wait a few minutes." }, 429, origin);
+    const text = clean(body && body.text, 500);
+    if (text.length < 3) return json({ error: "Describe the payment in a sentence." }, 400, origin);
+    const today = realDate(body.today) ? body.today : new Date().toISOString().slice(0, 10);
+    try {
+      const r = await env.AI.run(PARSE_MODEL, { messages: [{ role: "system", content: PARSE_SYSTEM(today) }, { role: "user", content: text }],
+        max_tokens: 700, temperature: 0, response_format: { type: "json_object" } });
+      return json(cleanParse(r && r.response, today), 200, origin);
+    } catch (e) { return json({ error: "The AI step failed. Try again, or fill the form by hand." }, 502, origin); }
+  }
+
+  if (url.pathname === "/crescent/translate") {
+    if (limited("t:" + ip, 40)) return json({ error: "Too many tries. Wait a few minutes." }, 429, origin);
+    const to = String(body && body.to || "");
+    if (!LANGS[to]) return json({ error: "language must be one of " + Object.keys(LANGS).join(", ") }, 400, origin);
+    const texts = (Array.isArray(body.texts) ? body.texts : []).slice(0, 22).map(t => clean(t, 120));
+    if (!texts.some(Boolean)) return json({ texts: texts }, 200, origin);
+    // Same invoice opened again -> answered from Cloudflare's cache, no AI used.
+    const key = new Request("https://cache.crescent/translate/" + to + "/" + await sha(JSON.stringify(texts)));
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    const hit = cache && await cache.match(key).catch(() => null);
+    if (hit) return json(await hit.json(), 200, origin, { "x-cache": "hit" });
+    try {
+      const out = await Promise.all(texts.map(t => !t || !/\p{L}/u.test(t) ? t
+        : env.AI.run(TRANSLATE_MODEL, { text: t, source_lang: "en", target_lang: to }).then(r => clean(r && r.translated_text, 200) || t)));
+      const res = { to, texts: out };
+      if (cache) { const p = cache.put(key, new Response(JSON.stringify(res), { headers: { "cache-control": "public, max-age=2592000" } })); ctx?.waitUntil ? ctx.waitUntil(p) : await p.catch(() => {}); }
+      return json(res, 200, origin);
+    } catch { return json({ error: "Translation failed. The invoice is shown in English." }, 502, origin); }
+  }
+  return json({ error: "not found" }, 404, origin);
+}
+
+async function sha(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
