@@ -14,7 +14,7 @@ import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.6" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.7" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -54,6 +54,8 @@ const TOKENS = {
   ZARU:    { addr: "0xe205b4e7ac03e3f7b2060c3edf2171aa7126c0d5", dec: 18 },
   KRW1:    { addr: "0x303dbb88ba14626c7a927e983b73267c575315f7", dec: 18 },
   XAUm:    { addr: "0x178b01f61cbea1d2a5581fe1621be607835ec349", dec: 18 },
+  AUDF:    { addr: "0xd2a530170d71a9cfe1651fb468e2b98f7ed7456b", dec: 6 },
+  BRLA:    { addr: "0x75700e137c05b2beb2b3a436ccb551652e3d8b11", dec: 18 },
 };
 const QUOTABLE = Object.keys(TOKENS).filter(k => TOKENS[k].v3Fee);
 
@@ -212,7 +214,7 @@ async function riptide(env, path) {
 const TOOLS = [
   {
     name: "arc_balances",
-    description: "Balances of the thirteen Chord-listed tokens (USDC, EURC, GBPA, MXNB, QCAD, ZARU, KRW1, WETH, cirBTC, LINK, VIRTUAL, ARGUS, ARCUS) for any Arc mainnet address. Read-only.",
+    description: "Balances of the Chord-listed tokens (USDC, EURC, GBPA, MXNB, QCAD, ZARU, KRW1, AUDF, BRLA, WETH, cirBTC, LINK, VIRTUAL, ARGUS, ARCUS) for any Arc mainnet address. Read-only.",
     inputSchema: { type: "object", properties: { address: { type: "string", description: "Arc address, 0x… (40 hex chars)" } }, required: ["address"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run({ address }, env) {

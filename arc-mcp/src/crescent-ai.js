@@ -54,13 +54,13 @@ export const PARSE_SCHEMA = { type: "object", properties: { token: { type: "stri
 const W = (src) => new RegExp("(?<![a-z])(?:" + src + ")(?![a-z])", "i");
 const TOKEN_WORDS = [["XAUm", W("xaum|gold|ounces?|oz")], ["cirBTC", W("cirbtc|bitcoin|btc")], ["WETH", W("weth|eth|ether|ethereum")],
   ["EURC", W("eurc|euros?|eur|€")], ["USDC", W("usdc|usd|dollars?|bucks|\\$")], ["GBPA", W("gbpa|gbp|pounds? sterling|£")],
-  ["MXNB", W("mxnb|mxn|mexican pesos?")], ["ZARU", W("zaru|zar|rand")], ["QCAD", W("qcad|cad|canadian dollars?")], ["KRW1", W("krw1|krw|won")]];
+  ["MXNB", W("mxnb|mxn|mexican pesos?")], ["ZARU", W("zaru|zar|rand")], ["QCAD", W("qcad|cad|canadian dollars?")], ["KRW1", W("krw1|krw|won")], ["AUDF", W("audf|aud|australian dollars?|aussie dollars?")], ["BRLA", W("brla|brl|brazilian reais|brazilian real|reais")]];
 export function tokenFrom(text) {
   const t = String(text || "");
   const exact = CRESCENT_SYMS.filter(s => W(s).test(t));
   if (exact.length === 1) return exact[0];
   const hits = [...new Set(TOKEN_WORDS.filter(([, re]) => re.test(t)).map(([s]) => s))];
-  if (hits.length === 2 && hits.includes("USDC") && hits.some(h => h === "QCAD")) return "QCAD"; // "canadian dollars"
+  if (hits.length === 2 && hits.includes("USDC")) { const o = hits.find(h => h === "QCAD" || h === "AUDF"); if (o) return o; } // "canadian dollars", "australian dollars"
   return hits.length === 1 ? hits[0] : "";
 }
 
