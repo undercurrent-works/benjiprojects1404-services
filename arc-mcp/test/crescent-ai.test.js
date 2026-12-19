@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { cleanParse, plainNumber, limited, tokenFrom, keepAsIs } from "../src/crescent-ai.js";
+import { cleanParse, plainNumber, limited, tokenFrom, keepAsIs, langFrom } from "../src/crescent-ai.js";
 
 const TODAY = "2026-12-19";
 const post = (path, body, origin = "https://chordotc.com", ip = "1.2.3.4") => new Request("https://mcp.chordotc.com" + path,
@@ -48,7 +48,7 @@ test("cleanParse: a simple request, junk around the JSON, at most 20 items, text
 
 test("cleanParse never carries an address or extra fields", () => {
   const r = cleanParse({ token: "USDC", amount: "5", to: "0x1111111111111111111111111111111111111111", evil: "<script>" }, TODAY);
-  assert.deepEqual(Object.keys(r).sort(), ["amount", "invoice", "note", "token", "warnings"]);
+  assert.deepEqual(Object.keys(r).sort(), ["amount", "invoice", "lang", "note", "token", "warnings"]);
 });
 
 test("limited: allows max per window then blocks", () => {
@@ -154,4 +154,16 @@ test("cleanParse: an invoice carries no extra note", () => {
 test("keepAsIs: acronyms, codes and numbers aren't translated; words are", () => {
   for (const t of ["SEO", "PC / UI", "API-2", "2026-12", "", "#42"]) assert.equal(keepAsIs(t), true, t);
   for (const t of ["SEO work", "Hosting", "Logo design", "Seo"]) assert.equal(keepAsIs(t), false, t);
+});
+
+test("langFrom and repeat warning: read from the person's words (seen live: 'in Thai and make this a recurring monthly invoice')", () => {
+  const said = "Create an invoice to Ben at Undercurrent Works for Monthly SEO work - payment deadline 2 weeks from today for $1,500 invoice number 1 from SEO Works in Thai and make this a recurring monthly invoice";
+  assert.equal(langFrom(said), "th");
+  assert.equal(langFrom("invoice in español for Ana"), "es");
+  assert.equal(langFrom("invoice for the thaiger team"), "");
+  assert.equal(langFrom("spanish or french"), "");
+  const r = cleanParse({ token: "USDC", invoice: { items: [{ description: "Monthly SEO work", qty: "1", price: "1500" }] } }, TODAY, said);
+  assert.equal(r.lang, "th");
+  assert.ok(r.warnings.some(w => w.includes("can't repeat")));
+  assert.ok(!cleanParse({ token: "USDC", amount: "5" }, TODAY, "Monthly SEO work 5 usdc").warnings.some(w => w.includes("repeat")));
 });

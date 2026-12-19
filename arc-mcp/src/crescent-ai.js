@@ -64,6 +64,16 @@ export function tokenFrom(text) {
   return hits.length === 1 ? hits[0] : "";
 }
 
+// "in Thai", "in Spanish", "Thai invoice"… -> the code of the invoice language the payer will see. "" if none or several.
+const LANG_WORDS = { es: "spanish|español|espanol", pt: "portuguese|português|portugues|brazilian", fr: "french|français|francais", de: "german|deutsch",
+  zh: "chinese|mandarin|中文", ja: "japanese|日本語", ko: "korean|한국어", th: "thai|ไทย", vi: "vietnamese|tiếng việt", id: "indonesian|bahasa", tr: "turkish|türkçe" };
+export function langFrom(text) {
+  const t = String(text || "");
+  const hits = Object.entries(LANG_WORDS).filter(([, w]) => new RegExp("(?<![a-z])(?:" + w + ")(?![a-z])", "i").test(t)).map(([c]) => c);
+  return hits.length === 1 ? hits[0] : "";
+}
+const RECUR = /\b(recurring|recur|repeat(?:ing|s)?|every (?:month|week|year)|each (?:month|week|year)|subscription)\b/i;
+
 // Takes whatever the model said and keeps only what's valid. Returns { token, amount, note, invoice, warnings }.
 export function cleanParse(raw, today, userText = "") {
   let o = raw;
@@ -91,6 +101,9 @@ export function cleanParse(raw, today, userText = "") {
   }
   if (!out.token) out.warnings.push("No token named; USDC is selected. Change it if needed.");
   if (!out.token) out.token = "USDC";
+  // Invoice language and repeat requests come from the person's words by fixed rules, never from the model.
+  out.lang = langFrom(userText);
+  if (RECUR.test(userText)) warnings.push("Crescent can't repeat an invoice by itself. Make a new one each month.");
   return out;
 }
 
