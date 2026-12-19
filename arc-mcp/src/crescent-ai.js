@@ -33,7 +33,7 @@ export function plainNumber(v) {
 
 export const PARSE_SYSTEM = (today) => `You turn one sentence about getting paid into JSON for a crypto payment link or invoice.
 Today is ${today}. Reply with JSON only, no other words:
-{"token": one of ${JSON.stringify(CRESCENT_SYMS)} or "", "amount": "number as text" or "", "note": "short note" or "",
+{"token": exactly one of ${JSON.stringify(CRESCENT_SYMS)} or "" (just the symbol), "amount": "number as text" or "", "note": "short note" or "",
  "invoice": null or {"number": "", "from": "", "bill_to": "", "due": "YYYY-MM-DD" or "", "items": [{"description": "", "qty": "1", "price": "number as text"}]}}
 Rules: dollars, USD or "usdc" mean USDC; euros or EUR mean EURC; gold means XAUm; bitcoin or BTC means cirBTC; ether or ETH means WETH.
 Use an invoice only when the sentence names a client, items, an invoice number or a due date; then put every charge in items and leave amount "".
@@ -41,19 +41,35 @@ Use an invoice only when the sentence names a client, items, an invoice number o
 Never invent a wallet address, a client, or numbers the sentence doesn't give.`;
 
 const str = { type: "string" };
-export const PARSE_SCHEMA = { type: "object", properties: { token: str, amount: str, note: str,
+export const PARSE_SCHEMA = { type: "object", properties: { token: { type: "string", enum: [...CRESCENT_SYMS, ""] }, amount: str, note: str,
   invoice: { type: ["object", "null"], properties: { number: str, from: str, bill_to: str, due: str,
     items: { type: "array", items: { type: "object", properties: { description: str, qty: str, price: str }, required: ["description", "price"] } } } } },
   required: ["token", "amount", "invoice"] };
 
+// The token is read from the person's own words by fixed rules first (the model is unreliable at this), then from
+// the model's answer if a known symbol appears in it. Ambiguous or nothing -> "".
+const TOKEN_WORDS = [["XAUm", /\b(xaum|gold|ounces?|oz)\b/i], ["cirBTC", /\b(cirbtc|bitcoin|btc)\b/i], ["WETH", /\b(weth|eth|ether|ethereum)\b/i],
+  ["EURC", /(\beurc\b|\beuros?\b|\beur\b|€)/i], ["USDC", /(\busdc\b|\busd\b|\bdollars?\b|\bbucks\b|\$)/i]];
+export function tokenFrom(text) {
+  const t = String(text || "");
+  const exact = CRESCENT_SYMS.filter(s => new RegExp("\\b" + s + "\\b", "i").test(t));
+  if (exact.length === 1) return exact[0];
+  const hits = TOKEN_WORDS.filter(([, re]) => re.test(t)).map(([s]) => s);
+  return hits.length === 1 ? hits[0] : "";
+}
+function tokenFromModel(v) {
+  const t = String(v || "");
+  const found = CRESCENT_SYMS.filter(s => new RegExp("(^|[^a-z])" + s + "($|[^a-z])", "i").test(t));
+  return found.length === 1 ? found[0] : "";
+}
+
 // Takes whatever the model said and keeps only what's valid. Returns { token, amount, note, invoice, warnings }.
-export function cleanParse(raw, today) {
+export function cleanParse(raw, today, userText = "") {
   let o = raw;
   if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); try { o = m ? JSON.parse(m[0]) : {}; } catch { o = {}; } }
   if (!o || typeof o !== "object") o = {};
   const warnings = [];
-  const sym = CRESCENT_SYMS.find(s => s.toLowerCase() === clean(o.token, 12).toLowerCase()) || "";
-  if (o.token && !sym) warnings.push(`"${clean(o.token, 12)}" isn't a token Crescent takes; pick one.`);
+  const sym = tokenFrom(userText) || tokenFromModel(o.token);
   const out = { token: sym, amount: "", note: clean(o.note, 120), invoice: null, warnings };
   const inv = o.invoice && typeof o.invoice === "object" ? o.invoice : null;
   if (inv) {
@@ -117,7 +133,7 @@ export async function crescentAI(req, env, url, ctx) {
       catch (e) { why.push(String(e && e.message || e).slice(0, 100)); }
     }
     if (!r) return json({ error: "The AI step failed. Try again, or fill the form by hand.", detail: why.join(" | ").slice(0, 400) }, 502, origin);
-    return json(cleanParse(r && r.response, today), 200, origin);
+    return json(cleanParse(r && r.response, today, text), 200, origin);
   }
 
   if (url.pathname === "/crescent/translate") {

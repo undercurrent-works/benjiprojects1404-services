@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { cleanParse, plainNumber, limited } from "../src/crescent-ai.js";
+import { cleanParse, plainNumber, limited, tokenFrom } from "../src/crescent-ai.js";
 
 const TODAY = "2026-12-19";
 const post = (path, body, origin = "https://chordotc.com", ip = "1.2.3.4") => new Request("https://mcp.chordotc.com" + path,
@@ -33,7 +33,7 @@ test("cleanParse: unknown token, bad date and missing prices are flagged, not pa
   const r = cleanParse({ token: "DOGE", invoice: { due: "2027-02-30", items: [{ description: "Work", price: "" }] } }, TODAY);
   assert.equal(r.token, "USDC");
   assert.equal(r.invoice.due, "");
-  assert.ok(r.warnings.some(w => w.includes("DOGE")));
+  assert.ok(r.warnings.some(w => w.includes("No token named")));
   assert.ok(r.warnings.some(w => w.includes("due date")));
   assert.ok(r.warnings.some(w => w.includes("no price")));
 });
@@ -107,4 +107,19 @@ test("POST /crescent/parse moves to the next model when one is retired", async (
   const res = await worker.fetch(post("/crescent/parse", { text: "9 usdc please", today: TODAY }, undefined, "9.9.9.8"), env);
   assert.equal((await res.json()).amount, "9");
   assert.notEqual(models[0], models[1]);
+});
+
+test("tokenFrom reads the token from the person's words; the user's words beat the model", () => {
+  assert.equal(tokenFrom("3 hours design at 60 EURC an hour"), "EURC");
+  assert.equal(tokenFrom("25 dollars for the logo"), "USDC");
+  assert.equal(tokenFrom("$40 please"), "USDC");
+  assert.equal(tokenFrom("half an ounce of gold for the watch"), "XAUm");
+  assert.equal(tokenFrom("0.01 bitcoin"), "cirBTC");
+  assert.equal(tokenFrom("200 euros"), "EURC");
+  assert.equal(tokenFrom("500 ZARU for rent"), "ZARU");
+  assert.equal(tokenFrom("pay me 50"), "");
+  assert.equal(tokenFrom("50 dollars or 45 euros"), "");
+  assert.equal(cleanParse({ token: "USDC", amount: "60" }, TODAY, "60 EURC").token, "EURC");
+  assert.equal(cleanParse({ token: "N/A -> XAUm", amount: "0.5" }, TODAY, "half an ounce for the watch").token, "XAUm");
+  assert.equal(cleanParse({ token: "hUSDC", amount: "1" }, TODAY, "1 for the logo").token, "USDC");
 });
