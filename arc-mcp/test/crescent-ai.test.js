@@ -21,7 +21,7 @@ test("plainNumber keeps plain amounts and strips symbols", () => {
 
 test("cleanParse: an invoice is kept, the amount comes from items", () => {
   const r = cleanParse(JSON.stringify({ token: "eurc", amount: "999", invoice: { number: "UW-9", bill_to: "Acme Ltd", due: "2027-01-02",
-    items: [{ description: "Logo design", qty: "3", price: "€60" }, { description: "Hosting", qty: "", price: "12.50" }] } }), TODAY);
+    items: [{ description: "Logo design", qty: "3", price: "€60" }, { description: "Hosting", qty: "", price: "12.50" }] } }), TODAY, "invoice Acme 3 x 60 EURC logo and 12.50 hosting");
   assert.equal(r.token, "EURC");
   assert.equal(r.amount, "");
   assert.deepEqual(r.invoice.items, [{ description: "Logo design", qty: "3", price: "60" }, { description: "Hosting", qty: "1", price: "12.5" }]);
@@ -122,8 +122,22 @@ test("tokenFrom reads the token from the person's words; the user's words beat t
   assert.equal(cleanParse({ token: "USDC", amount: "60" }, TODAY, "60 EURC").token, "EURC");
   assert.equal(cleanParse({ token: "N/A -> XAUm", amount: "0.5" }, TODAY, "half an ounce for the watch").token, "XAUm");
   assert.equal(cleanParse({ token: "hUSDC", amount: "1" }, TODAY, "1 for the logo").token, "USDC");
+  // seen live: "USDC50" with no space, and the model answered EURC
+  assert.equal(tokenFrom("invoice ben at undercurrent works USDC50 for pc work"), "USDC");
+  assert.equal(tokenFrom("50usdc"), "USDC");
+  assert.equal(cleanParse({ token: "EURC", amount: "50" }, TODAY, "invoice ben USDC50 for pc work").token, "USDC");
+  assert.equal(cleanParse({ token: "EURC", amount: "50" }, TODAY, "50 for pc work").token, "USDC");
+  assert.equal(tokenFrom("2000 rand"), "ZARU");
+  assert.equal(tokenFrom("100 canadian dollars"), "QCAD");
+  assert.equal(tokenFrom("£30 for the mug"), "GBPA");
+  assert.equal(tokenFrom("the bucket wonder"), "");
 });
 
 test("cleanParse warns when a simple request has no amount", () => {
   assert.ok(cleanParse({ token: "XAUm", amount: "" }, TODAY, "some gold for the watch").warnings.some(w => w.includes("No amount")));
+});
+
+test("cleanParse: an invoice carries no extra note", () => {
+  const r = cleanParse({ token: "USDC", note: "Ben", invoice: { bill_to: "Ben, Undercurrent Works", items: [{ description: "PC work", qty: "1", price: "50" }] } }, TODAY, "invoice ben USDC50 for pc work");
+  assert.equal(r.note, ""); assert.equal(r.invoice.bill_to, "Ben, Undercurrent Works");
 });

@@ -38,6 +38,7 @@ Today is ${today}. Reply with JSON only, no other words:
 Rules: dollars, USD or "usdc" mean USDC; euros or EUR mean EURC; gold means XAUm; bitcoin or BTC means cirBTC; ether or ETH means WETH.
 Use an invoice only when the sentence names a client, items, an invoice number or a due date; then put every charge in items and leave amount "".
 "price" is the price of ONE unit; "qty" is how many. Work out dates like "in 14 days" or "end of January" from today.
+"Invoice X" or "bill X" means bill_to is X (keep their company too, e.g. "Ben, Undercurrent Works"). Each thing charged for is an item, e.g. "50 for pc work" is {"description":"PC work","qty":"1","price":"50"}.
 Write amounts in words as numbers: half = 0.5, a quarter = 0.25, two hundred = 200. The note is a few words about what it is for, not the whole sentence.
 Never invent a wallet address, a client, or numbers the sentence doesn't give.`;
 
@@ -49,19 +50,18 @@ export const PARSE_SCHEMA = { type: "object", properties: { token: { type: "stri
 
 // The token is read from the person's own words by fixed rules first (the model is unreliable at this), then from
 // the model's answer if a known symbol appears in it. Ambiguous or nothing -> "".
-const TOKEN_WORDS = [["XAUm", /\b(xaum|gold|ounces?|oz)\b/i], ["cirBTC", /\b(cirbtc|bitcoin|btc)\b/i], ["WETH", /\b(weth|eth|ether|ethereum)\b/i],
-  ["EURC", /(\beurc\b|\beuros?\b|\beur\b|€)/i], ["USDC", /(\busdc\b|\busd\b|\bdollars?\b|\bbucks\b|\$)/i]];
+// A word counts when no letter touches it, so "USDC50" and "50USDC" are read as USDC.
+const W = (src) => new RegExp("(?<![a-z])(?:" + src + ")(?![a-z])", "i");
+const TOKEN_WORDS = [["XAUm", W("xaum|gold|ounces?|oz")], ["cirBTC", W("cirbtc|bitcoin|btc")], ["WETH", W("weth|eth|ether|ethereum")],
+  ["EURC", W("eurc|euros?|eur|€")], ["USDC", W("usdc|usd|dollars?|bucks|\\$")], ["GBPA", W("gbpa|gbp|pounds? sterling|£")],
+  ["MXNB", W("mxnb|mxn|mexican pesos?")], ["ZARU", W("zaru|zar|rand")], ["QCAD", W("qcad|cad|canadian dollars?")], ["KRW1", W("krw1|krw|won")]];
 export function tokenFrom(text) {
   const t = String(text || "");
-  const exact = CRESCENT_SYMS.filter(s => new RegExp("\\b" + s + "\\b", "i").test(t));
+  const exact = CRESCENT_SYMS.filter(s => W(s).test(t));
   if (exact.length === 1) return exact[0];
-  const hits = TOKEN_WORDS.filter(([, re]) => re.test(t)).map(([s]) => s);
+  const hits = [...new Set(TOKEN_WORDS.filter(([, re]) => re.test(t)).map(([s]) => s))];
+  if (hits.length === 2 && hits.includes("USDC") && hits.some(h => h === "QCAD")) return "QCAD"; // "canadian dollars"
   return hits.length === 1 ? hits[0] : "";
-}
-function tokenFromModel(v) {
-  const t = String(v || "");
-  const found = CRESCENT_SYMS.filter(s => new RegExp("(^|[^a-z])" + s + "($|[^a-z])", "i").test(t));
-  return found.length === 1 ? found[0] : "";
 }
 
 // Takes whatever the model said and keeps only what's valid. Returns { token, amount, note, invoice, warnings }.
@@ -70,7 +70,7 @@ export function cleanParse(raw, today, userText = "") {
   if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); try { o = m ? JSON.parse(m[0]) : {}; } catch { o = {}; } }
   if (!o || typeof o !== "object") o = {};
   const warnings = [];
-  const sym = tokenFrom(userText) || tokenFromModel(o.token);
+  const sym = tokenFrom(userText); // the model's guess is ignored: it picked EURC for "USDC50"
   const out = { token: sym, amount: "", note: clean(o.note, 120), invoice: null, warnings };
   const inv = o.invoice && typeof o.invoice === "object" ? o.invoice : null;
   if (inv) {
@@ -84,6 +84,7 @@ export function cleanParse(raw, today, userText = "") {
     else if (due && due < today) warnings.push("The due date is in the past.");
     if (items.length) out.invoice = { number: clean(inv.number, 24), from: clean(inv.from, 80), bill_to: clean(inv.bill_to, 80), due, items };
   }
+  if (out.invoice) out.note = "";
   if (!out.invoice) {
     out.amount = plainNumber(o.amount);
     if (!out.amount) warnings.push("No amount found; type it in.");
