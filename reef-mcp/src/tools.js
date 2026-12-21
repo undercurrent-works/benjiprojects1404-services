@@ -9,6 +9,49 @@ const lc = (a) => String(a || "").toLowerCase();
 const BDAG = { native: true, address: ADDR.WBDAG, symbol: "BDAG", decimals: 18, ref: "BDAG" };
 const NOTE = "Read from BlockDAG chain 1404 (community side). Prices move every block; nothing here is advice.";
 
+// ---------- admin powers (same rules as reefdex.fyi's token check and safety report) ----------
+// Standard ERC-20 functions any holder can call on their own tokens, matched by full signature. A function that
+// reuses a standard name with other inputs (say burn(address,uint256), which could burn anyone's tokens) counts as
+// an admin power instead of being waved through by its name.
+export const STD_SIGS = new Set(["approve(address,uint256)", "transfer(address,uint256)", "transferFrom(address,address,uint256)",
+  "increaseAllowance(address,uint256)", "decreaseAllowance(address,uint256)", "permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
+  "burn(uint256)", "burnFrom(address,uint256)", "delegate(address)", "delegateBySig(address,uint256,uint256,uint8,bytes32,bytes32)"]);
+const STD_NAMES = new Set([...STD_SIGS].map((s) => s.slice(0, s.indexOf("("))));
+// Ownership plumbing (OpenZeppelin Ownable): moving or giving up ownership isn't a power over holders by itself.
+const OWNERSHIP_SIGS = new Set(["transferOwnership(address)", "renounceOwnership()"]);
+// Tokens whose extra functions were read by hand (Reef's own launches), with what was found.
+const REVIEWED = { "0xd95c548b144682f4ef49728944505d8506861b1b": "COOKED: setPool and openPool can only be called by its launch curve, once each (checked by hand)" };
+// Names that usually let someone change the rules. Broad on purpose: any setter, role, upgrade or freeze-type function.
+const RISKY = /^_?(mint|pause|unpause|freeze|unfreeze|blacklist|blocklist|block|unblock|ban|bot|set|update|change|enable|disable|add|remove|exclude|include|grant|revoke|upgrade|diamondCut|rescue|withdraw|clawback|seize|confiscate|wipe|destroy|recover|sweep|transfer|airdrop|openTrading|lock|unlock|burn)/i;
+// Signs of control that a renounced owner() doesn't remove: access roles, a pending owner, upgrade or diamond controls.
+const ADMIN_CONTROL = /^(grantRole|revokeRole|getRoleAdmin|DEFAULT_ADMIN_ROLE|pendingOwner|acceptOwnership|upgradeTo|upgradeToAndCall|proxiableUUID|changeAdmin|setImplementation|diamondCut)$/;
+const fnSig = (x) => `${x.name}(${(x.inputs || []).map((i) => i.type).join(",")})`;
+// EIP-1967 implementation and beacon slots: a value in either means the token is an upgradeable proxy.
+const PROXY_SLOTS = ["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"];
+// abi: verified ABI; owner / pendingOwner: addresses read from the chain or null; proxy: true, false, or null (couldn't read);
+// token: the token's address, for the hand-reviewed list.
+// Returns [state, text] lines. Wording says only what was checked: a clean result is "none found", not "none exist".
+export function adminLines(abi, owner, pendingOwner, proxy, burnSet, token) {
+  const lines = [];
+  const fns = (abi || []).filter((x) => x.type === "function");
+  if (proxy === true) lines.push(["warn", "Upgradeable contract: whoever controls the upgrade can change its code"]);
+  else if (proxy === null) lines.push(["na", "Upgradeable or not: couldn't check"]);
+  if (!fns.length) { lines.push(["na", "Admin powers: the verified code lists no functions, so they couldn't be checked"]); return lines; }
+  const extra = fns.filter((x) => x.stateMutability !== "view" && x.stateMutability !== "pure" && !STD_SIGS.has(fnSig(x)) && !OWNERSHIP_SIGS.has(fnSig(x)));
+  const risky = [...new Set(extra.filter((x) => (STD_NAMES.has(x.name) || RISKY.test(x.name)) && !/^renounce/i.test(x.name)).map((x) => x.name))];
+  const control = [...new Set(fns.filter((x) => ADMIN_CONTROL.test(x.name)).map((x) => x.name))];
+  const isBurn = (a) => !!a && burnSet.has(a.toLowerCase());
+  const renounced = isBurn(owner) && !(pendingOwner && !isBurn(pendingOwner));
+  const list = (a, n) => a.slice(0, n).join(", ") + (a.length > n ? "…" : "");
+  const reviewed = token && REVIEWED[String(token).toLowerCase()];
+  if (reviewed && !control.length && proxy === false) lines.push(["ok", reviewed]);
+  else if (!risky.length) lines.push(["ok", extra.length ? "No mint, pause, blocklist, fee or other admin functions found" : "Plain token: only standard ERC-20 functions found"]);
+  else if (renounced && !control.length) lines.push(["ok", `Owner renounced: owner-only functions (${list(risky, 3)}) can't be used. Functions anyone can call aren't covered by this check`]);
+  else if (control.length) lines.push(["warn", `Admin roles or upgrade controls (${list(control, 3)}): someone may still change the rules${renounced ? ", even with owner renounced" : ""}`]);
+  else lines.push(["warn", `${owner ? "Owner can call" : "Admin functions, check who can call them"}: ${list(risky, 4)}`]);
+  return lines;
+}
+
 // ---------- tokens ----------
 async function tokenMeta(addr) {
   const a = lc(addr);
@@ -150,12 +193,24 @@ async function positions({ address }) {
   const calls = [{ method: "eth_getBalance", params: [a, "latest"] }, ethCall(ADDR.WBDAG, IF.erc20, "balanceOf", [a]), ethCall(ADDR.HANDSHAKE, IF.hs, "totalOffers"), ethCall(ADDR.LOCK, IF.lock, "locksForOwner", [a])];
   for (const p of list) calls.push(ethCall(p.token, IF.erc20, "balanceOf", [a]), ethCall(p.pair, IF.pair, "balanceOf", [a]), ethCall(p.pair, IF.pair, "totalSupply"));
   const res = await batch(calls);
-  const bdag = res[0] ? BigInt(res[0]) : 0n, wbdag = decode(IF.erc20, "balanceOf", res[1])?.[0] ?? 0n;
-  const totalOffers = Number(decode(IF.hs, "totalOffers", res[2])?.[0] ?? 0n);
-  const lockIds = decode(IF.lock, "locksForOwner", res[3])?.[0] || [];
+  // A read that came back empty is a gap, not a zero balance: it's listed in could_not_read.
+  const unread = [];
+  const got = (v, what) => { if (v === undefined || v === null) { unread.push(what); return 0n; } return v; };
+  const bdag = res[0] ? BigInt(res[0]) : got(null, "BDAG balance");
+  const wbdag = got(decode(IF.erc20, "balanceOf", res[1])?.[0], "WBDAG balance");
+  const offersRead = decode(IF.hs, "totalOffers", res[2])?.[0];
+  if (offersRead === undefined) unread.push("Handshake offers");
+  const totalOffers = Number(offersRead ?? 0n);
+  const locksRead = decode(IF.lock, "locksForOwner", res[3])?.[0];
+  if (locksRead === undefined) unread.push("Reef Lock locks");
+  // The lock contract keeps old ids in a previous owner's list after a transfer, so ids are deduped here and each
+  // lock is checked against its current owner below.
+  const lockIds = [...new Map((locksRead || []).map((id) => [String(id), id])).values()];
   const tokens = [], lp = [];
   list.forEach((p, i) => {
-    const bal = decode(IF.erc20, "balanceOf", res[4 + i * 3])?.[0] ?? 0n, lpBal = decode(IF.pair, "balanceOf", res[5 + i * 3])?.[0] ?? 0n, sup = decode(IF.pair, "totalSupply", res[6 + i * 3])?.[0] ?? 0n;
+    const bal = got(decode(IF.erc20, "balanceOf", res[4 + i * 3])?.[0], `${p.symbol} balance`);
+    const lpBal = got(decode(IF.pair, "balanceOf", res[5 + i * 3])?.[0], `${p.symbol} / BDAG LP balance`);
+    const sup = decode(IF.pair, "totalSupply", res[6 + i * 3])?.[0] ?? 0n;
     const dec = Number(p.decimals);
     if (bal > 0n) tokens.push({ symbol: p.symbol, token: p.token, balance: fromUnits(bal, dec), value_bdag_at_pool_price: p.priceBDAG ? round(num(bal, dec) * p.priceBDAG, 6) : null });
     if (lpBal > 0n && sup > 0n) {
@@ -172,14 +227,18 @@ async function positions({ address }) {
   const now = Date.now() / 1000;
   const locks = [];
   for (let i = 0; i < lockIds.length; i++) {
-    const L = decode(IF.lock, "getLock", lockRes[i])?.[0]; if (!L || L.withdrawn) continue;
+    const L = decode(IF.lock, "getLock", lockRes[i])?.[0];
+    if (!L) { unread.push(`Reef Lock #${lockIds[i]}`); continue; }
+    if (L.withdrawn || lc(L.owner) !== a) continue; // withdrawn, or since passed to someone else
     const isLp = list.find((p) => lc(p.pair) === lc(L.token)); const tok = isLp ? null : list.find((p) => lc(p.token) === lc(L.token));
     const dec = isLp ? 18 : tok ? Number(tok.decimals) : 18;
     locks.push({ id: Number(lockIds[i]), what: isLp ? `${isLp.symbol} / BDAG LP` : tok ? tok.symbol : L.token, amount: fromUnits(L.amount, dec), unlocks: new Date(Number(L.unlockTime) * 1000).toISOString(), withdrawable_now: Number(L.unlockTime) <= now, manage: linkLock(L.token) });
   }
   return { address: a, bdag: fromUnits(bdag, 18, 4), wbdag: fromUnits(wbdag, 18, 4), tokens, liquidity_positions: lp,
     handshake_open_offers: desc.filter((d) => lc(d.maker) === a), handshake_offers_waiting_for_you: desc.filter((d) => lc(d.maker) !== a), reef_lock: locks,
-    explorer: `${EXPLORER}/address/${address}`, note: "Tokens listed are those with a BDAG pool on Reef. Handshake: the 400 most recent v4.1 offers. " + NOTE };
+    complete: !unread.length, could_not_read: unread,
+    explorer: `${EXPLORER}/address/${address}`, note: (unread.length ? "Some reads failed (see could_not_read): those items may be missing or shown as zero, so this is not a full picture. " : "") +
+      "Tokens listed are those with a BDAG pool on Reef. Handshake: the 400 most recent v4.1 offers. " + NOTE };
 }
 
 async function tokenSafety({ token }) {
@@ -194,32 +253,44 @@ async function tokenSafety({ token }) {
   const kitchen = KITCHEN_FACTORIES.find((k, i) => kit[i] && kit[i] !== "0x" && BigInt(kit[i]) === 1n);
   const items = [];
   const verified = sc === undefined ? null : !!(sc && sc.is_verified);
-  const STD = new Set(["approve", "transfer", "transferFrom", "increaseAllowance", "decreaseAllowance", "permit", "burn", "burnFrom", "delegate", "delegateBySig"]);
-  const RISKY = /^(mint|_?mint|pause|unpause|blacklist|addToBlacklist|setBlacklist|block|setBot|setBots|setFee|setFees|setTax|setTaxes|updateFees|setMaxTx|setMaxWallet|setMaxTransaction|enableTrading|setTrading|excludeFrom|setExcluded|setRouter|setPair|upgradeTo|upgradeToAndCall|setImplementation|rescue|withdraw|setOwner|transferOwnership)/i;
-  if (kitchen && !verified) { items.push(["ok", `Made by ${kitchen.name}: standard verified token code`], ["ok", "No mint, pause, blocklist or fee functions"]); }
+  if (kitchen) { items.push(["ok", `Made by ${kitchen.name}: standard verified token code`], ["ok", "No mint, pause, blocklist or fee functions"]); }
   else if (verified === null) items.push(["na", "Source code: the explorer didn't answer"]);
   else if (!verified) items.push(["bad", "Source code not verified: nobody can check what it does"]);
   else {
     const abi = sc.abi || [];
-    const writes = abi.filter((x) => x.type === "function" && x.stateMutability !== "view" && x.stateMutability !== "pure").map((x) => x.name);
-    const extra = writes.filter((n) => !STD.has(n));
-    const risky = [...new Set(extra.filter((n) => RISKY.test(n) && !/^renounce/i.test(n)))];
-    let owner = null;
-    if (abi.some((x) => x.name === "owner" && x.type === "function")) { const o = await one("eth_call", [{ to: a, data: "0x8da5cb5b" }, "latest"]).catch(() => null); if (o && o.length === 66) owner = "0x" + o.slice(26); }
-    items.push(["ok", "Source code verified"]);
-    if (!risky.length) items.push(["ok", extra.length ? "No mint, pause, blocklist or fee functions" : "Plain token: no admin functions"]);
-    else if (owner && BURN.has(lc(owner))) items.push(["ok", `Admin functions (${risky.slice(0, 3).join(", ")}${risky.length > 3 ? "…" : ""}), but ownership renounced`]);
-    else items.push(["warn", `Owner can call: ${risky.slice(0, 4).join(", ")}${risky.length > 4 ? "…" : ""}`]);
+    const has = (n) => abi.some((x) => x.name === n && x.type === "function");
+    const reads = await batch([
+      { method: "eth_call", params: [{ to: a, data: "0x8da5cb5b" }, "latest"] },
+      { method: "eth_call", params: [{ to: a, data: "0xe30c3978" }, "latest"] },
+      ...PROXY_SLOTS.map((sl) => ({ method: "eth_getStorageAt", params: [a, sl, "latest"] })),
+    ]).catch(() => null);
+    const addrOf = (o) => (o && o.length === 66 ? "0x" + o.slice(26) : null);
+    const owner = has("owner") && reads ? addrOf(reads[0]) : null;
+    const pending = has("pendingOwner") && reads ? addrOf(reads[1]) : null;
+    const slots = reads ? reads.slice(2) : [];
+    const proxy = !reads || slots.some((v) => !v) ? null : slots.some((v) => BigInt(v) !== 0n);
+    items.push(["ok", "Source code verified"], ...adminLines(abi, owner, pending, proxy, BURN, a));
   }
   // Transfer tax settings
   const NO_TAX = new Set(["0xb7a1e198767bf0fd4c1c3805b9757369e1c3f416", "0x17aee3eeda0d12e3a6a9a6078d028b88f9c91752", "0xd95c548b144682f4ef49728944505d8506861b1b"]);
   if (!NO_TAX.has(a) && !kitchen) {
-    const G = ["taxFee", "_taxFee", "buyTax", "sellTax", "_buyTax", "_sellTax", "buyFee", "sellFee", "transferTax", "transferFee", "totalFees", "buyTotalFees", "sellTotalFees", "_liquidityFee", "liquidityFee", "marketingFee", "taxRate", "feePercent"];
+    const G = ["taxFee", "_taxFee", "buyTax", "sellTax", "_buyTax", "_sellTax", "buyFee", "sellFee", "transferTax", "transferFee", "totalFees", "buyTotalFees", "sellTotalFees", "_liquidityFee", "liquidityFee", "marketingFee", "taxRate", "feePercent",
+      "buyFeeBps", "sellFeeBps", "feeBps", "taxBps", "buyTaxBps", "sellTaxBps", "transferFeeBps", "transferTaxBps"];
     const { Interface } = await import("ethers");
     const ti = new Interface(G.map((n) => `function ${n}() view returns (uint256)`));
-    const r = await batch(G.map((n) => ({ method: "eth_call", params: [{ to: a, data: ti.encodeFunctionData(n) }, "latest"] }))).catch(() => null);
+    // totalSupply() goes first as a probe: every token has it, so no answer means the node isn't answering, and the
+    // empty results that follow can't be read as "no tax".
+    const rr = await batch([{ method: "eth_call", params: [{ to: a, data: "0x18160ddd" }, "latest"] },
+      ...G.map((n) => ({ method: "eth_call", params: [{ to: a, data: ti.encodeFunctionData(n) }, "latest"] }))]).catch(() => null);
+    const r = rr && rr[0] && rr[0].length === 66 ? rr.slice(1) : null;
     if (!r) items.push(["na", "Transfer tax: couldn't check"]);
-    else { const hit = G.find((n, i) => r[i] && r[i].length === 66 && BigInt(r[i]) > 0n && BigInt(r[i]) < 10n ** 6n); items.push(hit ? ["bad", `Transfer tax setting found (${hit}): you may get less than quoted, and selling through Reef can fail`] : ["ok", "Transfer tax 0% (no fee settings found)"]); }
+    else {
+      const val = (i) => (r[i] && r[i].length === 66 ? BigInt(r[i]) : 0n);
+      const hit = G.find((n, i) => val(i) > 0n && val(i) < 10n ** 6n), odd = G.find((n, i) => val(i) >= 10n ** 6n);
+      items.push(hit ? ["bad", `Transfer tax setting found (${hit}): you may get less than quoted, and selling through Reef can fail`]
+        : odd ? ["warn", `Fee setting with an unusual value (${odd}): it may be a transfer tax on another scale, so test with a small amount`]
+        : ["ok", "Transfer tax 0% (no fee settings found)"]);
+    }
   } else items.push(["ok", "Transfer tax 0%"]);
   // LP lock
   if (pool && pool.token) {
@@ -229,9 +300,10 @@ async function tokenSafety({ token }) {
     const p = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
     items.push(pct >= 50 ? ["ok", `LP ${p}% locked or burned${day ? `, first unlock ${day}` : ""}`] : pct > 0 ? ["warn", `Only ${p}% of the LP locked or burned: the rest can be pulled`] : ["bad", "LP not locked: the liquidity can be removed at any time"]);
     items.push(["info", `Reef pool: ${fmtNum(Number(pool.liquidityBDAG), 2)} BDAG liquidity, 24h volume ${pool.volume24hBDAG != null ? fmtNum(Number(pool.volume24hBDAG), 2) : "?"} BDAG`]);
-  } else if (pool === null) items.push(["na", "No BDAG pool on Reef, so no LP lock to check"]);
+  } else if (pool === null) items.push(["info", "No BDAG pool on Reef, so no LP lock to check"]);
   else items.push(["na", "LP lock: couldn't check just now"]);
-  const summary = items.some((x) => x[0] === "bad") ? "bad" : items.some((x) => x[0] === "warn") ? "caution" : "ok";
+  // "ok" only when every check ran: a check that couldn't run makes the summary "incomplete", never a pass.
+  const summary = items.some((x) => x[0] === "bad") ? "bad" : items.some((x) => x[0] === "warn") ? "caution" : items.some((x) => x[0] === "na") ? "incomplete" : "ok";
   return { token: t.symbol, address: a, summary, checks: items.map(([status, text]) => ({ status, text })), full_report: `https://reefdex.fyi/pairs/?token=${a}`, explorer: `${EXPLORER}/token/${a}`,
     note: "Automated checks only: they can miss things. Not a security audit and not advice." };
 }
@@ -333,9 +405,9 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { sort: { type: "string", enum: ["liquidity", "volume", "change"], description: "Rank by (default liquidity)" }, limit: { type: "integer", minimum: 1, maximum: 50, description: "How many (default 10)" } } }, annotations: RO, run: topPools },
   { name: "reef_pool_depth", description: "How deep a token's BDAG pool on Reef is: reserves, price, and how big a trade moves the price by 1%, 2%, 5% and 10% in each direction.",
     inputSchema: { type: "object", properties: { token: tokenProp("The pool's token") }, required: ["token"] }, annotations: RO, run: poolDepth },
-  { name: "reef_positions", description: "Everything a wallet holds across Reef, Nodal's chain and Handshake in one call: BDAG and token balances, Reef liquidity positions (share and underlying amounts), open Handshake offers (made by it or waiting for it), and Reef Lock locks.",
+  { name: "reef_positions", description: "Everything a wallet holds across Reef, Nodal's chain and Handshake in one call: BDAG and token balances, Reef liquidity positions (share and underlying amounts), open Handshake offers (made by it or waiting for it), and Reef Lock locks. complete is false and could_not_read lists anything that failed to load.",
     inputSchema: { type: "object", properties: { address: { type: "string", description: "Wallet address on chain 1404, 0x…" } }, required: ["address"] }, annotations: RO, run: positions },
-  { name: "reef_token_safety", description: "Pre-trade safety checks on a chain-1404 token (the same ones Reef and Nodal run before swapping): verified code or made by The Kitchen, owner powers (mint, pause, blocklist, fees), transfer tax, and how much of its Reef LP is locked or burned.",
+  { name: "reef_token_safety", description: "Pre-trade safety checks on a chain-1404 token (the same ones Reef and Nodal run before swapping): verified code or made by The Kitchen, admin powers (mint, pause, blocklist, fees, roles, upgradeable proxy), transfer tax, and how much of its Reef LP is locked or burned. summary is bad, caution, incomplete (a check couldn't run: treat as not checked) or ok.",
     inputSchema: { type: "object", properties: { token: tokenProp("Token to check") }, required: ["token"] }, annotations: RO, run: tokenSafety },
   { name: "nodal_route", description: "Best route for a swap across every exchange Nodal aggregates on chain 1404 (Reef and others), ranked by what you'd receive after Nodal's fee, with a link that opens Nodal filled in.",
     inputSchema: { type: "object", properties: { from: tokenProp("Token you pay"), to: tokenProp("Token you get"), amount: { type: "string", description: "Amount of `from`, decimal" } }, required: ["from", "to", "amount"] }, annotations: RO, run: nodalRoute },
