@@ -17,6 +17,10 @@ export const STD_SIGS = new Set(["approve(address,uint256)", "transfer(address,u
   "increaseAllowance(address,uint256)", "decreaseAllowance(address,uint256)", "permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
   "burn(uint256)", "burnFrom(address,uint256)", "delegate(address)", "delegateBySig(address,uint256,uint256,uint8,bytes32,bytes32)"]);
 const STD_NAMES = new Set([...STD_SIGS].map((s) => s.slice(0, s.indexOf("("))));
+// Ownership plumbing (OpenZeppelin Ownable): moving or giving up ownership isn't a power over holders by itself.
+const OWNERSHIP_SIGS = new Set(["transferOwnership(address)", "renounceOwnership()"]);
+// Tokens whose extra functions were read by hand (Reef's own launches), with what was found.
+const REVIEWED = { "0xd95c548b144682f4ef49728944505d8506861b1b": "COOKED: setPool and openPool can only be called by its launch curve, once each (checked by hand)" };
 // Names that usually let someone change the rules. Broad on purpose: any setter, role, upgrade or freeze-type function.
 const RISKY = /^_?(mint|pause|unpause|freeze|unfreeze|blacklist|blocklist|block|unblock|ban|bot|set|update|change|enable|disable|add|remove|exclude|include|grant|revoke|upgrade|diamondCut|rescue|withdraw|clawback|seize|confiscate|wipe|destroy|recover|sweep|transfer|airdrop|openTrading|lock|unlock|burn)/i;
 // Signs of control that a renounced owner() doesn't remove: access roles, a pending owner, upgrade or diamond controls.
@@ -24,21 +28,24 @@ const ADMIN_CONTROL = /^(grantRole|revokeRole|getRoleAdmin|DEFAULT_ADMIN_ROLE|pe
 const fnSig = (x) => `${x.name}(${(x.inputs || []).map((i) => i.type).join(",")})`;
 // EIP-1967 implementation and beacon slots: a value in either means the token is an upgradeable proxy.
 const PROXY_SLOTS = ["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"];
-// abi: verified ABI; owner / pendingOwner: addresses read from the chain or null; proxy: true, false, or null (couldn't read).
+// abi: verified ABI; owner / pendingOwner: addresses read from the chain or null; proxy: true, false, or null (couldn't read);
+// token: the token's address, for the hand-reviewed list.
 // Returns [state, text] lines. Wording says only what was checked: a clean result is "none found", not "none exist".
-export function adminLines(abi, owner, pendingOwner, proxy, burnSet) {
+export function adminLines(abi, owner, pendingOwner, proxy, burnSet, token) {
   const lines = [];
   const fns = (abi || []).filter((x) => x.type === "function");
   if (proxy === true) lines.push(["warn", "Upgradeable contract: whoever controls the upgrade can change its code"]);
   else if (proxy === null) lines.push(["na", "Upgradeable or not: couldn't check"]);
   if (!fns.length) { lines.push(["na", "Admin powers: the verified code lists no functions, so they couldn't be checked"]); return lines; }
-  const extra = fns.filter((x) => x.stateMutability !== "view" && x.stateMutability !== "pure" && !STD_SIGS.has(fnSig(x)));
+  const extra = fns.filter((x) => x.stateMutability !== "view" && x.stateMutability !== "pure" && !STD_SIGS.has(fnSig(x)) && !OWNERSHIP_SIGS.has(fnSig(x)));
   const risky = [...new Set(extra.filter((x) => (STD_NAMES.has(x.name) || RISKY.test(x.name)) && !/^renounce/i.test(x.name)).map((x) => x.name))];
   const control = [...new Set(fns.filter((x) => ADMIN_CONTROL.test(x.name)).map((x) => x.name))];
   const isBurn = (a) => !!a && burnSet.has(a.toLowerCase());
   const renounced = isBurn(owner) && !(pendingOwner && !isBurn(pendingOwner));
   const list = (a, n) => a.slice(0, n).join(", ") + (a.length > n ? "…" : "");
-  if (!risky.length) lines.push(["ok", extra.length ? "No mint, pause, blocklist, fee or other admin functions found" : "Plain token: only standard ERC-20 functions found"]);
+  const reviewed = token && REVIEWED[String(token).toLowerCase()];
+  if (reviewed && !control.length && proxy === false) lines.push(["ok", reviewed]);
+  else if (!risky.length) lines.push(["ok", extra.length ? "No mint, pause, blocklist, fee or other admin functions found" : "Plain token: only standard ERC-20 functions found"]);
   else if (renounced && !control.length) lines.push(["ok", `Owner renounced: owner-only functions (${list(risky, 3)}) can't be used. Functions anyone can call aren't covered by this check`]);
   else if (control.length) lines.push(["warn", `Admin roles or upgrade controls (${list(control, 3)}): someone may still change the rules${renounced ? ", even with owner renounced" : ""}`]);
   else lines.push(["warn", `${owner ? "Owner can call" : "Admin functions, check who can call them"}: ${list(risky, 4)}`]);
@@ -262,7 +269,7 @@ async function tokenSafety({ token }) {
     const pending = has("pendingOwner") && reads ? addrOf(reads[1]) : null;
     const slots = reads ? reads.slice(2) : [];
     const proxy = !reads || slots.some((v) => !v) ? null : slots.some((v) => BigInt(v) !== 0n);
-    items.push(["ok", "Source code verified"], ...adminLines(abi, owner, pending, proxy, BURN));
+    items.push(["ok", "Source code verified"], ...adminLines(abi, owner, pending, proxy, BURN, a));
   }
   // Transfer tax settings
   const NO_TAX = new Set(["0xb7a1e198767bf0fd4c1c3805b9757369e1c3f416", "0x17aee3eeda0d12e3a6a9a6078d028b88f9c91752", "0xd95c548b144682f4ef49728944505d8506861b1b"]);
