@@ -103,6 +103,20 @@ test("community takeover end to end", async () => {
   [s, j] = await post(`/profile/1404/${TOKEN}`, { profile: prof2, time: t, signature: await holder.signMessage(profileMessage("1404", TOKEN, c, t)) });
   assert.equal(s, 200, JSON.stringify(j)); assert.equal(j.profile.as, "community manager");
 
+  // ReefGuard, 21 Dec 2026: the manager sells down below 2% -> the next change is refused and the takeover ends
+  chain.balances[holder.address.toLowerCase()] = 0n;
+  [s, j] = await post(`/profile/1404/${TOKEN}`, { profile: prof2, time: t, signature: await holder.signMessage(profileMessage("1404", TOKEN, c, t)) });
+  assert.equal(s, 403, JSON.stringify(j));
+  j = await get(`/profile/1404/${TOKEN}`);
+  assert.equal(j.takeover, null);
+  // a real holder can now claim again
+  chain.balances[minnow.address.toLowerCase()] = 250_000n * E;   // 50%
+  [s, j] = await post(`/cto/1404/${TOKEN}/claim`, await sign(minnow, claimMessage("1404", TOKEN, t)));
+  assert.equal(s, 200, JSON.stringify(j));
+  chain.balances[minnow.address.toLowerCase()] = 5_000n * E;
+  chain.balances[holder.address.toLowerCase()] = 15_000n * E;
+  await env.LOGOS.put(`cto:1404:${TOKEN.toLowerCase()}`, JSON.stringify({ ...cto, claimant: holder.address.toLowerCase(), activeSince: t, checkedAt: t }));
+
   // creator takes it back by signing a cancel
   [s, j] = await post(`/cto/1404/${TOKEN}/cancel`, await sign(creator, cancelMessage("1404", TOKEN, t)));
   assert.equal(s, 200, JSON.stringify(j)); assert.equal(j.as, "kitchen creator");

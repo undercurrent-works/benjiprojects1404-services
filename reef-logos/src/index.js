@@ -64,7 +64,14 @@ export async function authority(signer, token, env) {
   if (o && o.length === 66 && "0x" + o.slice(26) === s) return "token owner";
   if (env && env.LOGOS) { const d = await deployer(env, t); if (d && d === s) return "token deployer"; }
   const cto = env && env.LOGOS ? await env.LOGOS.get(`cto:${CHAIN}:${t}`, "json") : null;
-  if (cto && cto.activeSince && cto.claimant === s) return "community manager";
+  if (cto && cto.activeSince && cto.claimant === s) {
+    // ReefGuard, 21 Dec 2026: the rules say the claimant manages the profile "if they still hold 2%", so the holding
+    // is checked again on every change. Below 2% the takeover ends; if the chain can't be read, the change waits.
+    const bps = await holdingBps(t, s).catch(() => null);
+    if (bps == null) return null;
+    if (bps < MIN_SHARE_BPS) { await endTakeover(env, t, s, bps); return null; }
+    return "community manager";
+  }
   return null;
 }
 
@@ -129,10 +136,24 @@ async function lastCreatorChange(env, token) {
   const { metadata } = await env.LOGOS.getWithMetadata("logo:" + CHAIN + ":" + token);
   return metadata && metadata.at ? metadata.at : 0;
 }
+async function endTakeover(env, token, claimant, bps) {
+  await env.LOGOS.delete(`cto:${CHAIN}:${token}`);
+  await addLog(env, token, { at: Math.floor(Date.now() / 1000), by: claimant, what: `takeover ended: holding fell to ${(bps / 100).toFixed(2)}%` });
+}
 // Reads the claim, finishing it if the notice period is over: the holding is checked again and the takeover
-// starts, or the claim lapses.
+// starts, or the claim lapses. An active takeover is checked again at most once an hour on reads too, so the
+// "Community takeover" badge goes once the claimant no longer holds 2% (ReefGuard, 21 Dec 2026).
+const RECHECK_SECONDS = 3600;
 async function takeover(env, token) {
   const k = `cto:${CHAIN}:${token}`, cto = await env.LOGOS.get(k, "json"), now = Math.floor(Date.now() / 1000);
+  if (cto && cto.activeSince) {
+    if (now - (cto.checkedAt || cto.activeSince) < RECHECK_SECONDS) return cto;
+    const bps = await holdingBps(token, cto.claimant).catch(() => null);
+    if (bps == null) return cto; // chain not answering: try again on the next read
+    if (bps < MIN_SHARE_BPS) { await endTakeover(env, token, cto.claimant, bps); return null; }
+    cto.checkedAt = now; await env.LOGOS.put(k, JSON.stringify(cto));
+    return cto;
+  }
   if (ctoState(cto, now) !== "due") return cto;
   const bps = await holdingBps(token, cto.claimant).catch(() => null);
   if (bps == null) return cto; // chain not answering: try again on the next read
