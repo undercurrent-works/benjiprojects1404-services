@@ -13,7 +13,7 @@ export const ADDR = {
   WBDAG: "0x62ba5c4f067989a7f6644488c875bea69bfa1fba",
   FACTORY: "0x9603042044b6b1a1637c508f731ba01219142239",
   ROUTER: "0xbd6fba41ab84292163a599510a12d6bf8b7ccc76",
-  NODAL: "0xa06f8a856896aa1836f04f758c1e5ac5dbe24672",
+  NODAL: "0x085f21378683ca64425c39d751ce44dde890137d",
   HANDSHAKE: "0xdf55ac60f6436cd06b221b4fd7252990efc5c040", // Handshake v4.1 (offers never hold funds)
   LOCK: "0xd999d2e6efc1d30143e23c3cc736adedff95c2a1", // Reef Lock (ReefLocker)
 };
