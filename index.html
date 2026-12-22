@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0A1612">
-<title>Undercurrent Works · Open-source DeFi tools on EVM chains</title>
+<title>Undercurrent Works · DeFi tools that never take custody</title>
 <link rel="canonical" href="https://undercurrent-works.pages.dev/">
-<meta name="description" content="Undercurrent Works builds open-source DeFi tools that never hold your funds: Chord OTC, Crescent, Cadence and Riptide on Circle's Arc, Reef, Nodal, Handshake and the Kitchen on BlockDAG (chain 1404), and Pelagic on Elysium.">
-<meta property="og:title" content="Undercurrent Works: open-source DeFi tools on EVM chains">
-<meta property="og:description" content="OTC desks, DEXs, payment links, AI-agent servers and token-safety checks. Open source, and your funds stay in your wallet.">
-<meta property="og:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=3">
+<meta name="description" content="Undercurrent Works builds DeFi tools that never take custody of your money: Chord OTC, Crescent, Cadence and Riptide on Circle's Arc, Pelagic on Elysium, and Reef, Nodal, Handshake and the Kitchen on BlockDAG (chain 1404).">
+<meta property="og:title" content="Undercurrent Works: DeFi tools that never take custody">
+<meta property="og:description" content="OTC desks, DEXs, payment links, token safety checks and AI-agent servers, on Circle&rsquo;s Arc, Elysium and BlockDAG.">
+<meta property="og:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=4">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://undercurrent-works.pages.dev/">
 <meta property="og:site_name" content="Undercurrent Works">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Undercurrent Works: open-source DeFi tools on EVM chains">
-<meta name="twitter:description" content="OTC desks, DEXs, payment links, AI-agent servers and token-safety checks. Open source, and your funds stay in your wallet.">
-<meta name="twitter:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=3">
+<meta name="twitter:title" content="Undercurrent Works: DeFi tools that never take custody">
+<meta name="twitter:description" content="OTC desks, DEXs, payment links, token safety checks and AI-agent servers, on Circle&rsquo;s Arc, Elysium and BlockDAG.">
+<meta name="twitter:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=4">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -73,34 +73,6 @@
   .head h2{font-size:clamp(28px,3.4vw,38px)}
   .head p{color:var(--muted);margin:12px 0 0}
 
-  /* pricing table */
-  .prices{width:100%;border-collapse:collapse;background:var(--sheet);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
-  .prices th{text-align:left;font-size:14px;font-weight:600;color:var(--muted);padding:14px 20px;border-bottom:1px solid var(--rule);background:var(--sheet2)}
-  .prices td{padding:20px;border-bottom:1px solid var(--rule);vertical-align:top}
-  .prices tr:last-child td{border-bottom:none}
-  .prices td.name{width:22%}
-  .prices td.name b{font-family:"Spectral",Georgia,serif;font-size:21px;font-weight:600;display:block}
-  .prices td.name small{color:var(--muted);font-size:14px}
-  .prices td.inc{color:var(--ink2);font-size:16px}
-  .prices td.time{white-space:nowrap;color:var(--muted);font-size:15px;width:14%}
-  .prices td.price{white-space:nowrap;text-align:right;width:16%;font-family:"Spectral",Georgia,serif;font-size:26px;font-weight:600}
-  .prices td.price small{display:block;font-family:"Public Sans",sans-serif;font-size:13px;font-weight:400;color:var(--muted)}
-  .prices tr.feature td{background:var(--green-tint)}
-  .note{font-size:15px;color:var(--muted);margin:16px 0 0;max-width:72ch}
-
-  /* steps (a real sequence) */
-  .steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 36px;counter-reset:s}
-  .steps li{counter-increment:s;position:relative;padding-top:46px}
-  .steps li::before{content:counter(s);position:absolute;top:0;left:0;width:32px;height:32px;border-radius:50%;border:1.5px solid var(--green);color:var(--green);font:600 15px/29px "Public Sans",sans-serif;text-align:center}
-  .steps h3{font-size:21px;margin-bottom:6px}
-  .steps p{margin:0;color:var(--muted);font-size:16px}
-
-  /* rules */
-  .rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px}
-  .rules div{padding:20px 0;border-top:1px solid var(--rule)}
-  .rules h3{font-size:21px;margin-bottom:6px}
-  .rules p{margin:0;color:var(--muted);font-size:16px}
-
   /* contact */
   .contact{background:linear-gradient(135deg,#123127,#0D211B);border:1px solid var(--rule);color:#EAF0F4;border-radius:14px;padding:44px 44px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:40px;align-items:center}
   .contact h2{font-size:clamp(28px,3.4vw,38px);color:#fff}
@@ -128,30 +100,24 @@
   .work-card b{font-weight:600;font-size:17px}
   .work-card small{color:var(--muted);font-size:14px;line-height:1.5;flex:1}
   .work-card span{color:var(--green);font-size:14px;font-weight:600;margin-top:4px}
-  @media (max-width:880px){.work-grid{grid-template-columns:minmax(0,1fr)}}
+  .work-card .t{display:flex;align-items:center;gap:11px;font-size:18px}
+  .work-card .t img{width:32px;height:32px;border-radius:8px;object-fit:contain;flex:none}
+  .work-card .beta{margin:0 0 0 auto;font-size:12px;color:var(--gold)}
+  .work-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .more{margin:-14px 0 34px;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px}
+  .more li a{display:inline-block;padding:8px 14px;border:1px solid var(--rule);border-radius:999px;font-size:14.5px;color:var(--ink2);text-decoration:none}
+  .more li a:hover{border-color:var(--green);color:var(--ink)}
+  @media (max-width:880px){.work-grid,.work-grid.two{grid-template-columns:minmax(0,1fr)}}
 
-  /* case study + about */
-  .case{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-  .case li{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:18px}
-  .case li b{display:block;font-family:"Spectral",Georgia,serif;font-size:26px;font-weight:600;color:var(--gold);margin-bottom:6px}
-  .case li span{color:var(--ink2);font-size:15px;line-height:1.5}
+  /* about */
   .about{display:grid;grid-template-columns:64px minmax(0,1fr);gap:24px;align-items:start}
   .about h2{font-size:clamp(26px,3vw,32px);margin-bottom:10px}
   .about p{color:var(--ink2);margin:0;max-width:70ch}
-  @media (max-width:880px){.case{grid-template-columns:minmax(0,1fr)}.about{grid-template-columns:minmax(0,1fr)}}
+  @media (max-width:880px){.about{grid-template-columns:minmax(0,1fr)}}
   @media (max-width:880px){
     .hero{grid-template-columns:minmax(0,1fr);gap:36px;padding:28px 0 52px}
-    .steps{grid-template-columns:minmax(0,1fr)}
-    .rules{grid-template-columns:minmax(0,1fr)}
     .contact{grid-template-columns:minmax(0,1fr);padding:32px 24px}
     .top nav{display:none}
-    /* pricing table becomes stacked rows */
-    .prices thead{display:none}
-    .prices,.prices tbody,.prices tr,.prices td{display:block;width:100%}
-    .prices td{border-bottom:none;padding:6px 20px}
-    .prices tr{border-bottom:1px solid var(--rule);padding:14px 0}
-    .prices td.name,.prices td.time,.prices td.price{width:auto}
-    .prices td.price{text-align:left}
   }
   @media (prefers-reduced-motion:no-preference){ html{scroll-behavior:smooth} }
   dd{min-width:0;overflow-wrap:anywhere}
@@ -170,8 +136,8 @@
 
   <div class="hero">
     <div>
-      <h1>Open-source DeFi tools that never hold your funds.</h1>
-      <p class="lede">Undercurrent Works builds on-chain tools that never hold your funds: OTC desks and DEXs, payment links, AI-agent servers and token-safety checks, on Circle&rsquo;s Arc, BlockDAG (chain 1404) and Elysium. Everything is open source and checkable against the chain.</p>
+      <h1>DeFi tools that never take custody of your money.</h1>
+      <p class="lede">Undercurrent Works builds OTC desks, DEXs, payment links, token safety checks and AI-agent servers on Circle&rsquo;s Arc, Elysium and BlockDAG (chain 1404). You trade from your own wallet, and you can check every contract against the chain.</p>
       <div class="actions">
         <a class="btn primary" href="#work">See the projects</a>
         <a class="btn quiet" href="#contact">Partner with us</a>
@@ -181,10 +147,11 @@
     <aside class="ledger" aria-labelledby="proof">
       <h2 id="proof">Built and running, not just pitched</h2>
       <ul class="facts">
-        <li><b>13</b><span>live products on Circle&rsquo;s Arc, BlockDAG (chain 1404) and Elysium</span></li>
-        <li><b>Open</b><span>source for every contract, checkable against the chain</span></li>
-        <li><b>2 of 3</b><span>hardware-wallet multisig holds the admin keys</span></li>
-        <li><b>Review</b><span><a href="/security-review/">published security review</a> (AI-assisted, not an independent audit)</span></li>
+        <li><b>11</b><span>live products on Circle&rsquo;s Arc, Elysium and BlockDAG (chain 1404)</span></li>
+        <li><b>Public</b><span>source code for every contract, on <a href="https://github.com/undercurrent-works">GitHub</a></span></li>
+        <li><b>2 of 3</b><span>hardware wallets must sign any admin change on Chord, Reef, Nodal or Handshake</span></li>
+        <li><b>Bounty</b><span><a href="https://reefdex.fyi/reefguard/">ReefGuard</a> pays people who find bugs, and lists every reward it has paid</span></li>
+        <li><b>Beta</b><span>none of these has had an independent audit yet. Chord OTC is first in line. <a href="/security-review/">Our own review</a></span></li>
       </ul>
       <a class="btn quiet small" href="#work">See the live work &darr;</a>
     </aside>
@@ -195,31 +162,32 @@
   <div class="wrap">
     <div class="head">
       <h2>Live on-chain today</h2>
-      <p>Built solo, open source, and checkable by anyone.</p>
-    </div>
-    <h3 class="chain">BlockDAG (chain 1404)</h3>
-    <div class="work-grid">
-        <a class="work-card" href="https://reefdex.fyi"><b>Reef</b><small>Permissionless DEX: pools, swaps and a 24-hour price oracle</small><span>reefdex.fyi &rarr;</span></a>
-        <a class="work-card" href="https://nodaldex.fyi"><b>Nodal</b><small>Aggregator that routes each trade to the best source; router source verified</small><span>nodaldex.fyi &rarr;</span></a>
-        <a class="work-card" href="https://handshakeotc.fyi"><b>Handshake</b><small>OTC escrow: both sides settle in one transaction, or nothing moves</small><span>handshakeotc.fyi &rarr;</span></a>
-        <a class="work-card" href="https://reefdex.fyi/reef/"><b>$REEF</b><small>Reef&rsquo;s own token: fixed supply, presale with a refund fallback, airdrop and a 12-month liquidity lock</small><span>reefdex.fyi/reef &rarr;</span></a>
-        <a class="work-card" href="https://cookedmeme.fyi"><b>The Kitchen</b><small>No-code token factory: every token is created with its own Reef pool in one transaction</small><span>cookedmeme.fyi &rarr;</span></a>
-        <a class="work-card" href="https://www.nocapmeme.fyi"><b>NOCAP</b><small>Community token, ownership renounced, 99.99% of its liquidity time-locked</small><span>nocapmeme.fyi &rarr;</span></a>
-        <a class="work-card" href="https://reefdex.fyi/cards/"><b>COOKED &times; NOCAP Cards</b><small>150 stat-battle NFTs: every mint adds its full price to a Reef pool as burned liquidity, with a provably fair reveal and a free battle game</small><span>reefdex.fyi/cards &rarr;</span></a>
+      <p>Every one of these is running now. Open any of them and try it.</p>
     </div>
     <h3 class="chain">Circle&rsquo;s Arc</h3>
-    <div class="work-grid">
-        <a class="work-card" href="https://chordotc.com"><b>Chord OTC</b><small>Private OTC desk on Arc mainnet: both legs settle in one USDC transaction; verified contract, owned by a Safe multisig</small><span>chordotc.com &rarr;</span></a>
-        <a class="work-card" href="https://chordotc.com/crescent/#activity"><b>Arc wallet view</b><small>Read-only view of any Arc address: balances, full transfer history, CSV export. Nothing connected or signed. Part of Crescent</small><span>chordotc.com/crescent &rarr;</span></a>
-        <a class="work-card" href="https://chordotc.com/crescent/"><b>Arc payment link</b><small>Payment link and QR code with a live paid check. Funds go straight to your address, never through a contract; the payer confirms in their own wallet. Part of Crescent</small><span>chordotc.com/crescent &rarr;</span></a>
-        <a class="work-card" href="https://chordotc.com/riptide/"><b>Riptide</b><small>Live Arc price-gap monitor: compares Arc's Uniswap pools with Coinbase every 5 minutes and logs every gap after fees. Read-only, paper trading only</small><span>riptide &rarr;</span></a>
-        <a class="work-card" href="https://chordotc.com/cadence/"><b>Cadence (Arc MCP)</b><small>MCP server for Arc: lets Claude and other AI agents read balances, quote Uniswap, check Riptide alerts and make payment links. Free, plus paid Pro reports agents settle themselves in USDC with x402</small><span>chordotc.com/cadence &rarr;</span></a>
+    <div class="work-grid two">
+        <a class="work-card" href="https://chordotc.com"><b class="t"><img src="/logos/chord.svg" alt="" width="32" height="32" loading="lazy">Chord OTC</b><small>Trade EURC, gold (XAUm), cirBTC and other Arc tokens for USDC, wallet to wallet, at the price you set. Both sides settle in one transaction or nothing moves. In five languages.</small><span>chordotc.com &rarr;</span></a>
+        <a class="work-card" href="https://chordotc.com/crescent/"><b class="t"><img src="/logos/crescent.svg" alt="" width="32" height="32" loading="lazy">Crescent</b><small>Free payment links, QR codes and invoices for USDC and EURC. Payers can pay from another chain, and the money goes straight to your address. Includes a read-only view of any Arc wallet.</small><span>chordotc.com/crescent &rarr;</span></a>
+        <a class="work-card" href="https://chordotc.com/cadence/"><b class="t"><img src="/logos/cadence.svg" alt="" width="32" height="32" loading="lazy">Cadence</b><small>Gives Claude and other AI agents live Arc balances, quotes, alerts, payment links and Chord offers. Free to use, with paid reports that agents settle themselves in USDC.</small><span>chordotc.com/cadence &rarr;</span></a>
+        <a class="work-card" href="https://chordotc.com/riptide/"><b class="t"><img src="/logos/riptide.svg" alt="" width="32" height="32" loading="lazy">Riptide</b><small>Compares Arc&rsquo;s Uniswap pools with Binance and Coinbase every 5 minutes and logs each price gap after costs. It watches and warns. It never trades.</small><span>chordotc.com/riptide &rarr;</span></a>
     </div>
+    <ul class="more"><li><a href="https://chordotc.com/guides/otc-on-arc/">Guide: an OTC trade on Arc</a></li><li><a href="https://chordotc.com/guides/usdc-any-chain/">Guide: USDC from any chain</a></li><li><a href="https://github.com/undercurrent-works/riptide">Riptide source</a></li></ul>
     <h3 class="chain">Elysium (Hyperliquid L2)</h3>
-    <div class="work-grid">
-        <a class="work-card" href="https://pelagic.fyi"><b>Pelagic</b><small>Token safety reports read straight from the chain: what the code can do (mint, pause, block, tax, upgrade), who holds the supply and where it trades. Official-token and look-alike checks. No wallet, nothing stored</small><span>pelagic.fyi &rarr;</span></a>
+    <div class="work-grid two">
+        <a class="work-card" href="https://pelagic.fyi"><b class="t"><img src="/logos/pelagic.svg" alt="" width="32" height="32" loading="lazy">Pelagic</b><small>Token safety checks read live from the chain: what a token&rsquo;s code can do to you, who holds it and where it trades. Checking is free and needs no wallet. You can also swap from a report, with the fee shown first.</small><span>pelagic.fyi &rarr;</span></a>
+        <a class="work-card" href="https://pelagic.fyi/score"><b class="t"><img src="/logos/pelagic.svg" alt="" width="32" height="32" loading="lazy">Survivor Score</b><small>Part of Pelagic. Paste a wallet and see how many of the tokens it picked up are still being traded, with a title and a card to share. Your address stays off the card.</small><span>pelagic.fyi/score &rarr;</span></a>
     </div>
-
+    <ul class="more"><li><a href="https://pelagic.fyi/graveyard/">The Graveyard</a></li><li><a href="https://pelagic.fyi/ascend/">Ascend coins</a></li><li><a href="https://pelagic.fyi/launch/">Launch a coin</a></li><li><a href="https://pelagic.fyi/developers">Free badge and API</a></li><li><a href="https://t.me/pelagic_sonar">Pelagic Sonar alerts</a></li></ul>
+    <h3 class="chain">BlockDAG (chain 1404)</h3>
+    <div class="work-grid">
+        <a class="work-card" href="https://reefdex.fyi"><b class="t"><img src="/logos/reef.png" alt="" width="32" height="32" loading="lazy">Reef</b><small>Swap any token, add liquidity and earn fees, and follow every token live in the Terminal. Anyone can open a pool, and nobody can freeze one.</small><span>reefdex.fyi &rarr;</span></a>
+        <a class="work-card" href="https://nodaldex.fyi"><b class="t"><img src="/logos/nodal.svg" alt="" width="32" height="32" loading="lazy">Nodal</b><small>Checks every source of liquidity it knows and sends your swap to the best one. Reef is the only source so far, so there&rsquo;s no routing fee.</small><span>nodaldex.fyi &rarr;</span></a>
+        <a class="work-card" href="https://handshakeotc.fyi"><b class="t"><img src="/logos/handshake.svg" alt="" width="32" height="32" loading="lazy">Handshake</b><small>Peer-to-peer trades at a fixed price. Your side stays in your wallet until both settle in one transaction.</small><span>handshakeotc.fyi &rarr;</span></a>
+        <a class="work-card" href="https://cookedmeme.fyi"><b class="t"><img src="/logos/kitchen.svg" alt="" width="32" height="32" loading="lazy">The Kitchen</b><small>Make a token and its Reef pool in one transaction, no code. No owner, no tax, and the starting liquidity is locked for good. Also on Base.</small><span>cookedmeme.fyi &rarr;</span></a>
+        <a class="work-card" href="https://reefdex.fyi/lock/"><b class="t"><img src="/logos/reef.png" alt="" width="32" height="32" loading="lazy">Reef Lock</b><small>Lock liquidity or any token for 30 days to 10 years. Nobody can unlock early, including us.</small><span>reefdex.fyi/lock &rarr;</span></a>
+        <a class="work-card" href="https://reefdex.fyi/mcp/"><b class="t"><img src="/logos/reef.png" alt="" width="32" height="32" loading="lazy">Reef MCP</b><small>Lets AI assistants read Reef, Nodal and Handshake: quotes, pools, token checks and offers. It never signs or sends.</small><span>reefdex.fyi/mcp &rarr;</span></a>
+    </div>
+    <ul class="more"><li><a href="https://reefdex.fyi/reefguard/">ReefGuard bug bounty</a></li><li><a href="https://t.me/reefsonar">Reef Sonar alerts</a></li><li><a href="https://reefdex.fyi/token/">Token safety report</a></li><li><a href="https://reefdex.fyi/pay/">BDAG payment links</a></li><li><a href="https://reefdex.fyi/portfolio/">Portfolio</a></li><li><a href="https://reefdex.fyi/developers/">Free data API</a></li><li><a href="https://reefdex.fyi/reef/">REEF token</a></li><li><a href="https://www.nocapmeme.fyi">NOCAP</a></li><li><a href="https://reefdex.fyi/cards/">COOKED &times; NOCAP cards</a></li></ul>
   </div>
 </section>
 
@@ -228,8 +196,9 @@
     <img src="undercurrent-mark.svg" alt="" width="64" height="64">
     <div>
       <h2>About</h2>
-      <p>Undercurrent Works publishes open-source DeFi tools: Reef, Nodal, Handshake and the Kitchen on BlockDAG (chain 1404), Chord OTC, Crescent, Cadence and Riptide on Circle&rsquo;s Arc, and Pelagic on Elysium. Every contract is open source, admin keys sit in hardware-wallet multisigs, and nothing ever holds user funds.</p>
-      <p>Undercurrent Works is being set up as a registered business. Paid services are paused until then; partnership and integration enquiries are welcome.</p>
+      <p>Undercurrent Works is a small independent studio. We never take custody of anyone&rsquo;s money: trades settle from wallet to wallet, or through contracts that we can&rsquo;t take your funds out of.</p>
+      <p style="margin-top:12px">Paid services are paused for now. Partnership and integration enquiries are welcome.</p>
+      <p style="margin-top:12px;color:var(--muted);font-size:15px">Independent of Circle, Kinetiq, Hyperliquid and BlockDAG Network, and not endorsed by any of them. Some tools aren&rsquo;t available in every country; each site says where.</p>
     </div>
   </div>
 </section>
@@ -238,7 +207,7 @@
   <div class="contact">
     <div>
       <h2>Partners and integrations</h2>
-      <p>Building on Arc, BlockDAG or Elysium and want to work with one of these tools, list a token, or integrate? A short message is enough.</p>
+      <p>Building on Arc, Elysium or BlockDAG and want to work with one of these tools, list a token, or integrate? A short message is enough.</p>
       <a class="btn primary" href="https://t.me/undercurrentworks">Message on Telegram</a>
     </div>
     <dl>
@@ -250,6 +219,7 @@
   </div>
   <footer>
     <span>Undercurrent Works</span>
+    <span><a href="/status/">Service status</a> &middot; <a href="/security-review/">Security review</a></span>
     <span>Nothing here is financial, investment or legal advice.</span>
   </footer>
 </div>
