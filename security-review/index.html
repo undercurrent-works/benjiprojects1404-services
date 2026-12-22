@@ -9,7 +9,7 @@
 <meta name="description" content="AI-assisted security review of the live Reef, Nodal, Handshake and $COOKED contracts on BlockDAG (chain 1404), 2 October 2026. Not an independent audit.">
 <meta property="og:title" content="Security review: Reef, Nodal, Handshake, $COOKED">
 <meta property="og:description" content="Every live contract read line by line, tested, and matched to its published source on chain. No critical or high findings. Not an independent audit.">
-<meta property="og:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=3">
+<meta property="og:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=4">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://undercurrent-works.pages.dev/security-review/">
@@ -18,7 +18,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Security review: Reef, Nodal, Handshake, $COOKED">
 <meta name="twitter:description" content="Every live contract read line by line, tested, and matched to its published source on chain. Not an independent audit.">
-<meta name="twitter:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=3">
+<meta name="twitter:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=4">
 <link rel="canonical" href="https://undercurrent-works.pages.dev/security-review/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -123,7 +123,8 @@
       </table>
     </div>
     <p style="margin-top:16px;font-size:15px;color:var(--muted)">The LP lock's functions and settings match its source, but its bytecode didn't rebuild exactly from the file. On 2 October it held 99.99% of the NOCAP/BDAG pool's LP tokens, locked until 25 March 2027.</p>
-    <div class="notice" style="margin-top:16px"><b>New Nodal router (22 December 2026).</b> Nodal moved to <code>0x085f21378683Ca64425c39d751ce44DDe890137D</code>, which fixes two issues reported through the ReefGuard bug bounty: routes that start and end in the same token are refused, and the per-trade BDAG limit covers BDAG going in, coming out or passing through a route. Its code on chain matches the published source.</div>
+    <div class="notice" style="margin-top:16px"><b>New Handshake contract (24 November 2026).</b> Handshake moved from the escrow reviewed here to v4.1 at <code>0xDf55Ac60F6436CD06b221b4Fd7252990EFC5C040</code>, which never holds funds: both sides settle from wallet to wallet in one transaction. It is owned by the same 2-of-3 multisig. The Handshake findings below are about the older escrow.</div>
+    <div class="notice" style="margin-top:16px"><b>New Nodal router (22 December 2026).</b> Nodal moved to <code>0x085f21378683Ca64425c39d751ce44DDe890137D</code>, which fixes two issues reported through the ReefGuard bug bounty: routes that start and end in the same token are refused, and the per-trade BDAG limit covers BDAG going in, coming out or passing through a route. Its code on chain matches the published source. One further report is fixed in the source and waits for the next deployment: with a token that taxes transfers, a trader could receive less than their minimum. No token on Nodal has such a tax, and the site refuses any that does.</div>
     <div class="notice" style="margin-top:16px"><b>Updates since this review (19 October 2026).</b> The admin multisig is now <b>2-of-3</b>: a third owner was added on 9 October through the multisig itself, with no owner removed. The NOCAP LP lock now rebuilds exactly (it was compiled with OpenZeppelin 5.6.1, not 5.0.2), so all 11 contracts match their source. Their source is also verified on the chain-1404 explorer, apart from Reef's Factory and Router, which are waiting on a verifier setting. The findings below are unchanged.</div>
   </div>
 </section>
@@ -170,7 +171,7 @@
 
 <div class="wrap">
   <footer>
-    <span>Found a problem? DM <a href="https://x.com/undercurrent107">@undercurrent107</a> on X, or for Handshake email security@handshakeotc.fyi.</span>
+    <span>Found a problem? <a href="https://reefdex.fyi/reefguard/">ReefGuard</a> pays for confirmed bugs, or DM <a href="https://x.com/undercurrent107">@undercurrent107</a> on X.</span>
     <span>Not financial, investment or legal advice.</span>
   </footer>
 </div>
