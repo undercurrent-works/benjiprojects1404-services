@@ -9,7 +9,7 @@
 // that exists just for this). Circle wants every request signed by that key ("seller proof"). The Worker never
 // sends anything except sweep(): PAY_TO's USDC to the Chord Treasury Safe, a fixed address that exists on both networks.
 
-import { Wallet, JsonRpcProvider, Contract, keccak256, toUtf8Bytes, hexlify, randomBytes, verifyTypedData, getAddress } from "ethers";
+import { Wallet, keccak256, toUtf8Bytes, hexlify, randomBytes, verifyTypedData, getAddress } from "ethers";
 
 // Listed in the order a 402 offers them. Arc stays first: a buyer that only reads the first offer (such as the try-it box on
 // chordotc.com/cadence) keeps paying on Arc. USDC's signing name differs: "USDC" on Arc, "USD Coin" on Base.
@@ -51,20 +51,22 @@ export function paymentRequired(req, error = "Payment required") {
   return { x402Version: 2, error, resource: req._resource, accepts: req.accepts, ...(req._extensions ? { extensions: req._extensions } : {}) };
 }
 
-/** An eth_call on Base, trying the next public node if one fails. */
-export async function baseCall(network, to, data) {
+/** One JSON-RPC question, trying the next node if one fails or takes over 6 s. `revert` answers come back as errors too. */
+async function ask(urls, method, params, label) {
   let last;
-  for (const url of NETWORKS[network].rpcs) {
+  for (const url of urls) {
     try {
       const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to, data }, "latest"] }), signal: AbortSignal.timeout(6000) });
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(6000) });
       const j = await r.json();
-      if (typeof j.result !== "string" || j.result === "0x") throw new Error("no answer");
+      if (typeof j.result !== "string" || j.result === "0x") throw new Error(j.error && j.error.message ? String(j.error.message).slice(0, 120) : "no answer");
       return j.result;
     } catch (e) { last = e; }
   }
-  throw new Error(`couldn't read ${NETWORKS[network].label} just now, try again (${last.message})`);
+  throw new Error(`couldn't read ${label} just now, try again (${last.name === "TimeoutError" ? "too slow" : last.message})`);
 }
+/** An eth_call on Base. */
+export const baseCall = (network, to, data) => ask(NETWORKS[network].rpcs, "eth_call", [{ to, data }, "latest"], NETWORKS[network].label);
 
 /** Checks a payment payload against what we asked for, before doing any work. Returns { payer, accepted } or throws. */
 export async function checkPayment(payment, req, { rpcCall } = {}) {
@@ -144,23 +146,30 @@ export async function settle(env, payment, accepted, fetchImpl = fetch) {
  * stays behind. Base pays gas in ETH, so PAY_TO needs a few cents of ETH on Base before its income there can move; until
  * then it just waits in PAY_TO. One network failing never stops the other.
  */
-export async function sweep(env, arcRpc, min = 1_000000n) {
+export async function sweep(env, arcRpcs, min = 1_000000n) {
   const w = seller(env);
   if (!w) return { swept: false, reason: "payments not set up" };
   const out = {};
   for (const n of Object.values(NETWORKS)) {
     try {
-      const provider = new JsonRpcProvider(n.rpcs ? n.rpcs[0] : arcRpc, n.chainId, { staticNetwork: true });
-      const usdc = new Contract(n.usdc, ["function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)"], w.connect(provider));
-      const bal = await usdc.balanceOf(w.address);
+      const rpc = async (method, params) => ask(n.rpcs || arcRpcs, method, params, n.label);
+      const word = (x) => x.toString(16).replace(/^0x/, "").toLowerCase().padStart(64, "0");
+      const bal = BigInt(await rpc("eth_call", [{ to: n.usdc, data: "0x70a08231" + word(w.address) }, "latest"]));
       if (bal < min) { out[n.label] = { swept: false, reason: `balance ${bal} below the ${min} minimum`, balance: bal.toString() }; continue; }
-      if (!n.gasIsUsdc && (await provider.getBalance(w.address)) === 0n) {
+      if (!n.gasIsUsdc && BigInt(await rpc("eth_getBalance", [w.address, "latest"])) === 0n) {
         out[n.label] = { swept: false, reason: `needs a little ETH on ${n.label} for gas`, balance: bal.toString() }; continue;
       }
       const amount = n.gasIsUsdc ? bal - 20000n : bal; // 0.02 USDC stays on Arc for gas
-      const t = await usdc.transfer(SAFE, amount);
-      out[n.label] = { swept: true, amount: amount.toString(), to: SAFE, tx: t.hash };
-    } catch (e) { out[n.label] = { swept: false, reason: e.shortMessage || "couldn't reach the network" }; }
+      const data = "0xa9059cbb" + word(SAFE) + word(amount);
+      const [nonce, gas, price] = await Promise.all([rpc("eth_getTransactionCount", [w.address, "latest"]),
+        rpc("eth_estimateGas", [{ from: w.address, to: n.usdc, data }]), rpc("eth_gasPrice", [])]);
+      const raw = await w.signTransaction({ type: 0, chainId: n.chainId, nonce: Number(nonce), to: n.usdc, data, value: 0n,
+        gasLimit: BigInt(gas) * 13n / 10n, gasPrice: BigInt(price) * 12n / 10n });
+      const tx = keccak256(raw); // the same signed transaction can go to a second node: it can only land once
+      try { await rpc("eth_sendRawTransaction", [raw]); }
+      catch (e) { if (!/already known|nonce too low/i.test(e.message)) throw e; }
+      out[n.label] = { swept: true, amount: amount.toString(), to: SAFE, tx };
+    } catch (e) { out[n.label] = { swept: false, reason: e.message }; }
   }
   return out;
 }
