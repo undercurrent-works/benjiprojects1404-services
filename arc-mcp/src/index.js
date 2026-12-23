@@ -14,7 +14,7 @@ import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, baseCall, NETWORKS, PAID_ON } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.0" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.1" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -711,7 +711,7 @@ async function httpPaid(req, env, url) {
   return reply({ error: r.error }, r.status);
 }
 
-const RPC_FOR_SWEEP = env => env.ARC_RPC_URL || ARC_RPC;
+const RPC_FOR_SWEEP = env => [...PUBLIC_RPCS.map(([, url]) => url), env.ARC_RPC_URL].filter(Boolean);
 
 export default {
   async fetch(req, env0, ctx) {
@@ -733,7 +733,7 @@ export default {
     if (url.pathname.startsWith("/x402/") && (req.method === "GET" || req.method === "POST")) return httpPaid(req, env, url);
     // Anyone may trigger a sweep: it can only send the receive wallet's USDC to the Chord Treasury Safe.
     if (url.pathname === "/sweep" && req.method === "POST") {
-      try { return reply(await sweep(env, RPC_FOR_SWEEP(env))); } catch (e) { return reply({ swept: false, error: e.shortMessage || e.message }, 500); }
+      try { return reply(await sweep(env, RPC_FOR_SWEEP(env))); } catch (e) { return reply({ swept: false, error: e.message }, 500); }
     }
     if (url.pathname === "/stats" && req.method === "GET") return statsResponse(req, env, url);
     if (url.pathname !== "/mcp") return reply({ error: "not found" }, 404);

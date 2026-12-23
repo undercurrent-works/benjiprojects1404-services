@@ -347,3 +347,42 @@ test("openapi.json and the root list both networks", async () => {
   assert.deepEqual((await get("/openapi.json")).paths["/x402/pro_token_report"].post["x-payment-info"].protocols.map(p => p.x402.network), ["eip155:5042", "eip155:8453"]);
   assert.deepEqual((await get("/")).payments.networks, ["eip155:5042", "eip155:8453"]);
 });
+
+// ---------- the weekly sweep ----------
+import { sweep, SAFE } from "../src/x402.js";
+import { Transaction } from "ethers";
+async function runSweep({ arc = 0n, base = 0n, eth = 0n, hang = [] }) {
+  const sent = [], real = globalThis.fetch;
+  globalThis.fetch = (url, init) => new Promise((res, rej) => {
+    if (hang.some(h => url.includes(h))) { init.signal.addEventListener("abort", () => rej(init.signal.reason)); return; }
+    const { method, params } = JSON.parse(init.body), isBase = url.includes("base");
+    const v = { eth_call: () => word(isBase ? base : arc), eth_getBalance: () => "0x" + eth.toString(16), eth_getTransactionCount: () => "0x7", eth_estimateGas: () => "0xc350", eth_gasPrice: () => "0x3b9aca00",
+      eth_sendRawTransaction: () => { sent.push(Transaction.from(params[0])); return "0xok"; } }[method]();
+    res(json({ jsonrpc: "2.0", id: 1, result: v }));
+  });
+  try { return { out: await sweep(env(), ["https://arc.test", "https://arc2.test"]), sent }; } finally { globalThis.fetch = real; }
+}
+test("sweep: under 1 USDC nothing moves", async () => {
+  const { out, sent } = await runSweep({ arc: 5000n });
+  assert.equal(out.Arc.swept, false); assert.equal(out.Base.swept, false); assert.equal(sent.length, 0);
+});
+test("sweep: each network's USDC goes to the Safe on that network, signed by the payment wallet", async () => {
+  const { out, sent } = await runSweep({ arc: 3_000000n, base: 2_000000n, eth: 10n ** 15n });
+  assert.ok(out.Arc.swept && out.Base.swept);
+  assert.deepEqual(sent.map(t => [Number(t.chainId), t.to.toLowerCase(), t.from, t.nonce, t.value]), [[5042, USDC, SELLER.address, 7, 0n], [8453, BASE_USDC, SELLER.address, 7, 0n]]);
+  const args = t => [t.data.slice(0, 10), "0x" + t.data.slice(34, 74), BigInt("0x" + t.data.slice(74))];
+  assert.deepEqual(args(sent[0]), ["0xa9059cbb", SAFE.toLowerCase(), 2_980000n]);
+  assert.deepEqual(args(sent[1]), ["0xa9059cbb", SAFE.toLowerCase(), 2_000000n]);
+  assert.equal(out.Arc.tx, sent[0].hash);
+});
+test("sweep: Base waits while the wallet has no ETH there", async () => {
+  const { out, sent } = await runSweep({ base: 2_000000n });
+  assert.match(out.Base.reason, /needs a little ETH on Base/); assert.equal(sent.length, 0);
+});
+test("sweep: a node that never answers can't hang it, and the next node is used", async () => {
+  const t0 = Date.now(), awake = setInterval(() => {}, 500); // Node doesn't wait for AbortSignal.timeout by itself
+  const { out } = await runSweep({ arc: 5000n, hang: ["mainnet.base.org"] });
+  assert.match(out.Base.reason, /below/);
+  clearInterval(awake);
+  assert.ok(Date.now() - t0 < 9000);
+});
