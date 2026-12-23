@@ -10,6 +10,8 @@ const BUYER = Wallet.createRandom();
 const OTHER = Wallet.createRandom();
 const USDC = "0x3600000000000000000000000000000000000000";
 const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c";
+const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const BASE_DOMAIN = { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: BASE_USDC };
 const USDC_DOMAIN = { name: "USDC", version: "2", chainId: 5042, verifyingContract: USDC };
 const AUTH_TYPES = { TransferWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
   { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] };
@@ -18,7 +20,7 @@ const PROOF_TYPES = { SellerRequest: [{ name: "purpose", type: "string" }, { nam
   { name: "network", type: "string" }, { name: "payTo", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "issuedAt", type: "uint64" }, { name: "expiresAt", type: "uint64" }] };
 
 let state;
-function reset() { state = { settles: [], statuses: 0, settleMode: "success", buyerBalance: 10_000000n }; }
+function reset() { state = { settles: [], statuses: 0, settleMode: "success", buyerBalance: 10_000000n, baseBalance: 10_000000n, baseCalls: [], baseDown: [] }; }
 const word = v => "0x" + BigInt(v).toString(16).padStart(64, "0");
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
@@ -26,7 +28,7 @@ globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === "string" ? input : input.url;
   if (url.startsWith("https://api.circle.com/v1/facilitator/x402/settle")) {
     state.settles.push({ headers: init.headers, body: init.body });
-    if (state.settleMode === "success") return json({ success: true, payer: BUYER.address, transaction: "0xsettled", network: "eip155:5042", amount: "5000" });
+    if (state.settleMode === "success") return json({ success: true, payer: BUYER.address, transaction: "0xsettled", network: JSON.parse(init.body).paymentRequirements.network, amount: "5000" });
     if (state.settleMode === "pending") return json({ success: false, errorReason: "settlement_pending", transaction: "", extensions: { "settlement-status": { status: "pending", paymentId: "pay_123" } } });
     return json({ success: false, errorReason: "insufficient_funds" }, 400);
   }
@@ -48,6 +50,13 @@ globalThis.fetch = async (input, init = {}) => {
     if (p.startsWith("/addresses/")) return json({ is_contract: false, reputation: "ok", is_scam: false });
     return json({}, 404);
   }
+  if (/base/.test(url)) {
+    state.baseCalls.push(url);
+    if (state.baseDown.some(d => url.includes(d))) return json({ error: "down" }, 503);
+    const q = JSON.parse(init.body).params[0];
+    assert.equal(q.to, BASE_USDC); assert.ok(q.data.startsWith("0x70a08231"));
+    return json({ jsonrpc: "2.0", id: 1, result: word(state.baseBalance) });
+  }
   // Arc JSON-RPC
   const body = JSON.parse(init.body || "{}");
   const [arg0] = body.params || [];
@@ -68,11 +77,11 @@ globalThis.fetch = async (input, init = {}) => {
 const env = () => ({ SELLER_PRIVATE_KEY: SELLER.privateKey, RIPTIDE: { fetch: async () => json({ rows: [{ ts: 1795300000, pair: "ARGUS/USDC v3", kind: "liquidity", change: -0.6 }] }) } });
 const mcp = async (e, message) => (await (await worker.fetch(new Request("https://cadence.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(message) }), e)).json());
 
-async function pay(required, { signer = BUYER, value, to, validBefore, accepted } = {}) {
+async function pay(required, { signer = BUYER, value, to, validBefore, accepted, domain } = {}) {
   const a = accepted || required.accepts[0];
   const now = Math.floor(Date.now() / 1000);
   const authorization = { from: BUYER.address, to: to || a.payTo, value: value || a.amount, validAfter: "0", validBefore: String(validBefore ?? now + 300), nonce: hexlify(randomBytes(32)) };
-  const signature = await signer.signTypedData(USDC_DOMAIN, AUTH_TYPES, authorization);
+  const signature = await signer.signTypedData(domain || (a.network === "eip155:8453" ? BASE_DOMAIN : USDC_DOMAIN), AUTH_TYPES, authorization);
   return { x402Version: 2, resource: required.resource, accepted: a, payload: { signature, authorization } };
 }
 const call = (name, args, payment) => ({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args, ...(payment ? { _meta: { "x402/payment": payment } } : {}) } });
@@ -83,7 +92,7 @@ test("tools/list shows 11 free tools and the Pro tools with their price", async 
   const names = r.result.tools.map(t => t.name);
   assert.equal(names.filter(n => !n.startsWith("pro_")).length, 11);
   const pro = r.result.tools.find(t => t.name === "pro_token_report");
-  assert.deepEqual(pro._meta["x402/price"], { amount: "5000", asset: "USDC", network: "eip155:5042" });
+  assert.deepEqual(pro._meta["x402/price"], { amount: "5000", asset: "USDC", network: "eip155:5042", networks: ["eip155:5042", "eip155:8453"] });
   assert.ok(!("price" in pro) && !("run" in pro));
 });
 
@@ -275,4 +284,66 @@ test("402 carries Bazaar discovery metadata; tools/list doesn't leak it", async 
   const l = await mcp(env(), { jsonrpc: "2.0", id: 1, method: "tools/list" });
   const pro = l.result.tools.find(t => t.name === "pro_token_report");
   assert.equal(pro.example, undefined); assert.equal(pro.outputExample, undefined);
+});
+
+const askPrice = async () => (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
+const payWith = async (p) => (await mcp(env(), call("pro_token_report", { token: TOKEN }, p))).result;
+
+test("Base: the 402 offers it second, and a Base payment settles on Base with a Base seller proof", async () => {
+  reset();
+  const pr = await askPrice();
+  assert.equal(pr.accepts.length, 2);
+  assert.deepEqual(pr.accepts[1], { scheme: "exact", network: "eip155:8453", amount: "5000", asset: BASE_USDC, payTo: SELLER.address, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } });
+  const r = await payWith(await pay(pr, { accepted: pr.accepts[1] }));
+  assert.equal(r.isError, false);
+  assert.equal(r._meta["x402/payment-response"].network, "eip155:8453");
+  const { headers, body } = state.settles[0];
+  assert.deepEqual(JSON.parse(body).paymentRequirements, pr.accepts[1]);
+  const p = JSON.parse(Buffer.from(headers["Facilitator-Seller-Proof"], "base64url").toString());
+  assert.equal(p.network, "eip155:8453");
+  assert.equal(verifyTypedData({ ...PROOF_DOMAIN, chainId: 8453 }, PROOF_TYPES, { purpose: "settle", method: "POST", bodyHash: keccak256(toUtf8Bytes(body)), network: "eip155:8453",
+    payTo: SELLER.address, nonce: p.nonce, issuedAt: p.issuedAt, expiresAt: p.expiresAt }, p.signature), SELLER.address);
+});
+
+test("Base over plain HTTP", async () => {
+  reset();
+  const u = `https://cadence.test/x402/pro_token_report?token=${TOKEN}`;
+  const pr = JSON.parse(Buffer.from((await worker.fetch(new Request(u), env())).headers.get("payment-required"), "base64").toString());
+  const sig = Buffer.from(JSON.stringify(await pay(pr, { accepted: pr.accepts[1] }))).toString("base64");
+  const r = await worker.fetch(new Request(u, { headers: { "PAYMENT-SIGNATURE": sig } }), env());
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(Buffer.from(r.headers.get("payment-response"), "base64").toString()).network, "eip155:8453");
+});
+
+test("Base: the balance is read on Base, not Arc", async () => {
+  reset(); state.baseBalance = 100n;
+  const pr = await askPrice();
+  assert.match((await payWith(await pay(pr, { accepted: pr.accepts[1] }))).structuredContent.error, /enough USDC on Base/);
+  assert.equal(state.settles.length, 0);
+});
+
+test("Base: a second node is asked when the first is down; with both down nothing is charged", async () => {
+  reset(); state.baseDown = ["mainnet.base.org"];
+  const pr = await askPrice();
+  assert.equal((await payWith(await pay(pr, { accepted: pr.accepts[1] }))).isError, false);
+  assert.equal(state.baseCalls.length, 2);
+  reset(); state.baseDown = ["base"];
+  assert.match((await payWith(await pay(pr, { accepted: pr.accepts[1] }))).structuredContent.error, /couldn't read Base/);
+  assert.equal(state.settles.length, 0);
+});
+
+test("networks can't be mixed: signature, USDC address or chain from another network is refused", async () => {
+  reset();
+  const pr = await askPrice(), [arc, base] = pr.accepts;
+  for (const p of [await pay(pr, { accepted: base, domain: USDC_DOMAIN }), await pay(pr, { accepted: arc, domain: BASE_DOMAIN }),
+    await pay(pr, { accepted: { ...base, asset: arc.asset } }), await pay(pr, { accepted: { ...arc, network: "eip155:1" } })])
+    assert.match((await payWith(p)).structuredContent.error, /Payment invalid/);
+  assert.equal(state.settles.length, 0);
+});
+
+test("openapi.json and the root list both networks", async () => {
+  reset();
+  const get = async (p) => (await worker.fetch(new Request("https://cadence.test" + p), env())).json();
+  assert.deepEqual((await get("/openapi.json")).paths["/x402/pro_token_report"].post["x-payment-info"].protocols.map(p => p.x402.network), ["eip155:5042", "eip155:8453"]);
+  assert.deepEqual((await get("/")).payments.networks, ["eip155:5042", "eip155:8453"]);
 });

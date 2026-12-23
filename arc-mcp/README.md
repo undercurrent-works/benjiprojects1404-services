@@ -33,9 +33,10 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | `pro_wallet_report` | $0.005 | Every ERC-20 an address holds (with the explorer's USD estimate and scam flags), wallet or contract (e.g. a Safe), creator, its 20 latest token transfers with counterparties, and its open Chord OTC offers |
 | `pro_token_report` | $0.005 | The `chord_token_check` code check plus holders count, supply, 24h volume, top 10 holders by type (burn, pool, contract, wallet), concentration outside burns and pools, and Riptide rug alarms in the last 30 days |
 
-The agent pays in USDC on Arc with [x402](https://x402.org) v2, scheme `exact` (an EIP-3009 authorization it signs),
-network `eip155:5042`, settled by [Circle's Facilitator Service](https://developers.circle.com/facilitator-service),
-which broadcasts the transfer and pays the gas.
+The agent pays in USDC on Arc or Base with [x402](https://x402.org) v2, scheme `exact` (an EIP-3009 authorization it signs),
+networks `eip155:5042` (Arc) and `eip155:8453` (Base), settled by [Circle's Facilitator Service](https://developers.circle.com/facilitator-service),
+which broadcasts the transfer and pays the gas. Every `402` lists both, Arc first; the agent signs one of them. The reports
+are about Arc whichever way they're paid.
 
 - **Over MCP:** call the tool; the result is `isError: true` with the `PaymentRequired` object in `structuredContent`.
   Retry with the signed payment in `params._meta["x402/payment"]`. The settlement comes back in
@@ -54,11 +55,12 @@ which broadcasts the transfer and pays the gas.
 **Where the money goes.** Circle's facilitator needs every request signed by the wallet being paid (a "seller proof"),
 so payments go to a receive-only wallet whose key is the Worker secret `SELLER_PRIVATE_KEY`. The key is created by the
 one-off GitHub Action *Cadence payment wallet*, straight into Cloudflare: nobody ever sees it. Each Monday the Worker
-sweeps that wallet's USDC (when there's at least 1 USDC) to the Chord Treasury Safe `0xc3FC…d4B6`, the only place it
-can send to. Anyone can trigger a sweep early with `POST /sweep`. Optional: a Circle API key as `CIRCLE_API_KEY` is
+sweeps that wallet's USDC (when there's at least 1 USDC on that network) to the Chord Treasury Safe `0xc3FC…d4B6`, the
+only place it can send to. The Safe has the same address on Arc and Base. Moving USDC on Base costs gas in ETH, so the
+wallet needs a few cents of ETH there first; until then its Base income simply waits. Anyone can trigger a sweep early with `POST /sweep`. Optional: a Circle API key as `CIRCLE_API_KEY` is
 sent alongside the proof (needed once Circle's keyless allowance runs out).
 
-Tests: `npm test` (17 tests: price signals, payment checks, seller proof, settlement success/pending/failure, plain HTTP
+Tests: `npm test` (price signals, payment checks on both networks, seller proof, settlement success/pending/failure, plain HTTP
 x402), with every outside service mocked.
 
 ## Deploy (Cloudflare Workers, free tier)
