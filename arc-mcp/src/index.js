@@ -8,13 +8,13 @@ import { CRESCENT_SYMS, makeLink, parseLink, matchLink } from "./crescent.js";
 // Transport: MCP "Streamable HTTP" in its simplest stateless form. Clients POST JSON-RPC to /mcp and get JSON back.
 //
 // Public name: Cadence (https://chordotc.com/cadence/). The ten tools below are free. The Pro tools further down
-// cost a fraction of a cent each, paid by the agent in USDC on Arc through x402 (see x402.js).
+// cost a fraction of a cent each, paid by the agent in USDC on Arc or Base through x402 (see x402.js).
 
 import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
-import { requirements, paymentRequired, checkPayment, settle, seller, sweep, NETWORK } from "./x402.js";
+import { requirements, paymentRequired, checkPayment, settle, seller, sweep, baseCall, NETWORKS, PAID_ON } from "./x402.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.7.7" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.0" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -528,7 +528,7 @@ const PRO_TOOLS = [
   {
     name: "pro_wallet_report",
     price: 5000n, // $0.005
-    description: "PRO ($0.005 per call, paid in USDC on Arc via x402). Full report on any Arc address: every ERC-20 it holds (not just Chord's list) with the explorer's USD estimate and scam flags, whether it's a wallet or a contract (and which kind, e.g. a Safe), when it was created, its 20 latest token transfers in and out with counterparties, and any open Chord OTC offers it made. Read-only.",
+    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Full report on any Arc address: every ERC-20 it holds (not just Chord's list) with the explorer's USD estimate and scam flags, whether it's a wallet or a contract (and which kind, e.g. a Safe), when it was created, its 20 latest token transfers in and out with counterparties, and any open Chord OTC offers it made. Read-only.",
     inputSchema: { type: "object", properties: { address: { type: "string", description: "Arc address, 0x…" } }, required: ["address"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     summary: "Full report on any Arc wallet or contract",
@@ -569,7 +569,7 @@ const PRO_TOOLS = [
   {
     name: "pro_token_report",
     price: 5000n, // $0.005
-    description: "PRO ($0.005 per call, paid in USDC on Arc via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, Uniswap pool, contract, wallet), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Facts, not a rating. Read-only.",
+    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, Uniswap pool, contract, wallet), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Facts, not a rating. Read-only.",
     inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc" } }, required: ["token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     summary: "Deep safety and holder report on any Arc token",
@@ -617,7 +617,7 @@ function openapi(origin, env) {
   for (const t of PRO_TOOLS) paths["/x402/" + t.name] = { post: {
     operationId: t.name, summary: t.summary, description: t.description, tags: ["Pro"],
     "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: (Number(t.price) / 1e6).toFixed(6) },
-      protocols: [{ x402: { version: 2, scheme: "exact", network: NETWORK, asset: USDC, payTo: w ? w.address : null } }] },
+      protocols: Object.entries(NETWORKS).map(([network, n]) => ({ x402: { version: 2, scheme: "exact", network, asset: n.usdc, payTo: w ? w.address : null } })) },
     requestBody: { required: true, content: { "application/json": { schema: t.inputSchema, example: t.example } } },
     responses: {
       200: { description: "The report. The PAYMENT-RESPONSE header carries the settlement.", content: { "application/json": { schema: { type: "object" }, example: t.outputExample } } },
@@ -625,9 +625,9 @@ function openapi(origin, env) {
       400: { description: "Bad input. Nothing is charged." } } } };
   return { openapi: "3.1.0",
     info: { title: "Cadence", version: SERVER.version,
-      description: "Pay-per-call reports on Circle's Arc mainnet: any wallet or token, read live from the chain and Arc's explorer. $0.005 in USDC on Arc per call via x402, settled by Circle. Read-only: nothing signs or sends on your behalf. Free tools are on the MCP endpoint at /mcp.",
+      description: "Pay-per-call reports on Circle's Arc mainnet: any wallet or token, read live from the chain and Arc's explorer. $0.005 in USDC per call via x402, paid on Arc or Base, settled by Circle. Read-only: nothing signs or sends on your behalf. Free tools are on the MCP endpoint at /mcp.",
       contact: { name: "Undercurrent Works", url: "https://chordotc.com/cadence/", email: "hello@chordotc.com" },
-      "x-guidance": "POST JSON arguments to /x402/<tool>. The first call returns 402 with PAYMENT-REQUIRED; sign the x402 v2 exact (EIP-3009) authorization for USDC on eip155:5042 and retry with PAYMENT-SIGNATURE. A failed report is never charged." },
+      "x-guidance": "POST JSON arguments to /x402/<tool>. The first call returns 402 with PAYMENT-REQUIRED; sign the x402 v2 exact (EIP-3009) authorization for one of the offers in accepts (USDC on eip155:5042 or eip155:8453) and retry with PAYMENT-SIGNATURE. A failed report is never charged." },
     servers: [{ url: origin }], tags: [{ name: "Pro", description: "Paid tools, $0.005 each" }], paths };
 }
 
@@ -639,15 +639,15 @@ async function runPaid(tool, args, payment, env, resourceUrl) {
   req._resource = { ...req._resource, serviceName: "Cadence", tags: ["arc", "wallet", "token-safety", "onchain-data"] };
   req._extensions = bazaar(tool);
   if (!payment) return { status: 402, required: paymentRequired(req) };
-  let payer;
-  try { payer = await checkPayment(payment, req, { rpcCall: (to, data) => call(env, to, data) }); }
+  let paid;
+  try { paid = await checkPayment(payment, req, { rpcCall: (network, to, data) => (NETWORKS[network].rpcs ? baseCall(network, to, data) : call(env, to, data)) }); }
   catch (e) { return { status: 402, required: paymentRequired(req, "Payment invalid: " + e.message) }; }
   let result;
   try { result = await tool.run(args || {}, env); }
   catch (e) { return { status: 400, error: (e.message || String(e)) + " (nothing was charged)" }; }
-  const s = await settle(env, payment, req);
+  const s = await settle(env, payment, paid.accepted);
   if (!s.success) return { status: 402, required: paymentRequired(req, "Payment could not be settled: " + s.error) };
-  return { status: 200, result, settlement: { success: true, transaction: s.transaction, network: s.network || NETWORK, payer: s.payer || payer } };
+  return { status: 200, result, settlement: { success: true, transaction: s.transaction, network: s.network || paid.accepted.network, payer: s.payer || paid.payer } };
 }
 
 // ---------- MCP over HTTP (stateless JSON-RPC) ----------
@@ -667,11 +667,11 @@ async function handle(msg, env, origin) {
     case "initialize": {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       return ok(id, { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER,
-        instructions: "Cadence: tools for Circle's Arc mainnet: balances, Uniswap quotes, Riptide price gaps and rug alarms, Crescent payment links, and Chord OTC (open offers, token checks, and unsigned create/fill/cancel transactions for the user to sign in their own wallet). Nothing here signs or sends anything on the user's behalf. Tools named pro_* cost a fraction of a cent in USDC on Arc per call, paid with x402: call once to get the price, then retry with params._meta[\"x402/payment\"]. Use the free tools unless the user wants the deeper report." });
+        instructions: "Cadence: tools for Circle's Arc mainnet: balances, Uniswap quotes, Riptide price gaps and rug alarms, Crescent payment links, and Chord OTC (open offers, token checks, and unsigned create/fill/cancel transactions for the user to sign in their own wallet). Nothing here signs or sends anything on the user's behalf. Tools named pro_* cost a fraction of a cent in USDC per call, on Arc or Base, paid with x402: call once to get the price, then retry with params._meta[\"x402/payment\"]. Use the free tools unless the user wants the deeper report." });
     }
     case "notifications/initialized": case "notifications/cancelled": return null;
     case "ping": return ok(id, {});
-    case "tools/list": return ok(id, { tools: [...TOOLS.map(({ run, ...t }) => t), ...PRO_TOOLS.map(({ run, price, summary, example, outputExample, ...t }) => ({ ...t, _meta: { "x402/price": { amount: String(price), asset: "USDC", network: NETWORK } } }))] });
+    case "tools/list": return ok(id, { tools: [...TOOLS.map(({ run, ...t }) => t), ...PRO_TOOLS.map(({ run, price, summary, example, outputExample, ...t }) => ({ ...t, _meta: { "x402/price": { amount: String(price), asset: "USDC", network: Object.keys(NETWORKS)[0], networks: Object.keys(NETWORKS) } } }))] });
     case "tools/call": {
       const pro = PRO_TOOLS.find(t => t.name === params.name);
       if (pro) {
@@ -725,7 +725,7 @@ export default {
       return reply({ name: SERVER.name, title: SERVER.title, version: SERVER.version, home: "https://chordotc.com/cadence/", mcp_endpoint: url.origin + "/mcp", transport: "streamable-http (stateless)",
         tools: TOOLS.map(t => t.name), openapi: url.origin + "/openapi.json",
         pro_tools: PRO_TOOLS.map(t => ({ name: t.name, price_usdc: Number(t.price) / 1e6, http: url.origin + "/x402/" + t.name })),
-        payments: { protocol: "x402 v2, scheme exact", network: NETWORK, asset: "USDC", pay_to: w ? w.address : null, settled_by: "Circle Facilitator Service", enabled: !!w },
+        payments: { protocol: "x402 v2, scheme exact", networks: Object.keys(NETWORKS), paid_on: PAID_ON, asset: "USDC", pay_to: w ? w.address : null, settled_by: "Circle Facilitator Service", enabled: !!w },
         read_only: true, signs_or_sends: "never on your behalf; payments only move USDC you authorise to Cadence's receive wallet", source: "https://github.com/undercurrent-works/benjiprojects1404-services/tree/main/arc-mcp" });
     }
     if ((url.pathname === "/openapi.json" || url.pathname === "/.well-known/openapi.json") && req.method === "GET") return reply(openapi(url.origin, env));
