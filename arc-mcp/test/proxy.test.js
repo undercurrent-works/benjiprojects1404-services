@@ -52,6 +52,7 @@ test("a proxy whose real code can't be found is never called safe", async () => 
 
 test("plain tokens and minimal clones are not upgradeable", async () => {
   assert.equal((await findCode(chain({ code: { [T]: "0x63a9059cbbf400" } }), T)).upgradeable, false); // its own transfer(), a library call elsewhere
+  assert.equal((await findCode(chain({ code: { [T]: "0x6001f400a9059cbb0040" } }), T)).upgradeable, false); // transfer() listed in a table (Vyper)
   const clone = "0x363d3d373d3d3d363d73" + IMPL.slice(2) + "5af43d82803e903d91602b57fd5bf3";
   const r = await findCode(chain({ code: { [T]: clone, [IMPL]: TOKEN_CODE } }), T);
   assert.deepEqual([r.upgradeable, r.kind, r.implementation], [false, "clone", IMPL]);

@@ -40,8 +40,8 @@ export async function findCode(read, a) {
   if (direct) return { code, logic: await at(slot[direct]), kind: direct, implementation: slot[direct], upgradeable: true };
   const ask = async to => { try { return adr(await read("eth_call", [{ to, data: IMPLEMENTATION }, "latest"])); } catch { return null; } };
   if (slot.beacon) { const t = await ask(slot.beacon); return { code, logic: t ? await at(t) : code, kind: "beacon", implementation: t, upgradeable: true }; }
-  const own = scan(code);
-  if (own.forwards && !own.sels.has(TRANSFER)) {
+  // Looked for anywhere in the code, not only as a compared selector: Vyper keeps its selectors in a table.
+  if (scan(code).forwards && !code.toLowerCase().includes(TRANSFER)) {
     const t = await ask(a), logic = t ? await at(t) : null;
     if (!logic || logic === "0x") return { code, logic: code, kind: "unknown", implementation: null, upgradeable: null };
     // An address written into the token's own code can't change. One it looks up somewhere can.
