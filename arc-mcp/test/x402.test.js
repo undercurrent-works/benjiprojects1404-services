@@ -59,6 +59,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   // Arc JSON-RPC
   const body = JSON.parse(init.body || "{}");
+  if (Array.isArray(body)) return json(state.batch ? state.batch(body) : { error: "no batches here" });
   const [arg0] = body.params || [];
   let result = "0x";
   if (body.method === "eth_call") {
@@ -71,6 +72,7 @@ globalThis.fetch = async (input, init = {}) => {
   } else if (body.method === "eth_getCode") result = "0x6080604052";
   else if (body.method === "eth_getStorageAt") result = word(0);
   else if (body.method === "eth_blockNumber") result = "0x10";
+  else if (body.method === "eth_getBlockByNumber" && state.block) result = state.block;
   return json({ jsonrpc: "2.0", id: 1, result });
 };
 
@@ -132,6 +134,37 @@ test("valid payment: tool runs, Circle settles once with a valid seller proof, s
   const signer = verifyTypedData(PROOF_DOMAIN, PROOF_TYPES, { purpose: "settle", method: "POST", bodyHash: keccak256(toUtf8Bytes(body)), network: "eip155:5042",
     payTo: SELLER.address, nonce: env2.nonce, issuedAt: env2.issuedAt, expiresAt: env2.expiresAt }, env2.signature);
   assert.equal(signer, SELLER.address, "seller proof recovers to payTo over the exact body sent");
+});
+
+test("token report: supply and balances come from the chain at one named block, not from the explorer", async () => {
+  reset();
+  const HOLDER = "1111111111111111111111111111111111111111", POOL = "6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
+  state.block = { number: "0x2466a5c", timestamp: "0x694cd2e0" };
+  const e18 = 10n ** 18n, asked = [];
+  state.batch = calls => calls.map(c => { asked.push(c.params[1]); const d = c.params[0].data;
+    // The wallet sold half since the explorer looked, and it now holds less than before; the node skips one answer.
+    if (d.includes(POOL)) return { jsonrpc: "2.0", id: c.id, error: { message: "busy" } };
+    return { jsonrpc: "2.0", id: c.id, result: word(d === "0x18160ddd" ? 1_000_000_000n * e18 : d.includes(HOLDER) ? 25_000_000n * e18 : 500_000_000n * e18) }; }).reverse();
+  const pr = (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
+  const r = (await mcp(env(), call("pro_token_report", { token: TOKEN }, await pay(pr)))).result.structuredContent;
+  assert.deepEqual(r.read_at, { block: 38169180, time: new Date(0x694cd2e0 * 1000).toISOString() });
+  assert.ok(asked.length === 4 && asked.every(b => b === "0x2466a5c"), "every read names the same block");
+  assert.equal(r.total_supply, "1000000000");
+  assert.equal(r.top_holders.find(h => h.address.toLowerCase().includes(HOLDER)).pct_of_supply, 2.5);
+  assert.equal(r.concentration.top10_outside_burn_and_pools_pct, 2.5);
+  assert.equal(r.concentration.largest_single_holder_pct, 2.5);
+  assert.equal(r.upgradeable, false);
+  assert.match(r.sources.total_supply_and_top_holder_balances, /block 38169180/);
+  assert.ok(r.top_holders.every(h => !("value" in h)));
+});
+
+test("token report: without the chain it uses the explorer's numbers and says so", async () => {
+  reset();
+  const pr = (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
+  const r = (await mcp(env(), call("pro_token_report", { token: TOKEN }, await pay(pr)))).result.structuredContent;
+  assert.equal(r.read_at, null);
+  assert.match(r.sources.total_supply_and_top_holder_balances, /explorer/);
+  assert.equal(r.concentration.top10_outside_burn_and_pools_pct, 5);
 });
 
 test("wallet report runs and pays the same way", async () => {

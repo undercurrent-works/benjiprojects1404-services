@@ -3,7 +3,7 @@
   "name": "io.github.undercurrent-works/cadence",
   "title": "Cadence (Arc MCP)",
   "description": "Circle's Arc mainnet for AI agents: balances, quotes, rug alarms, payment links, OTC offers.",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "websiteUrl": "https://chordotc.com/cadence/",
   "repository": {
     "url": "https://github.com/undercurrent-works/benjiprojects1404-services",
