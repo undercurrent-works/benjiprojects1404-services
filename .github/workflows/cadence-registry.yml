@@ -1,0 +1,48 @@
+# Keeps Cadence's listing in the official MCP registry up to date. Runs when arc-mcp/server.json changes on main, or by hand
+# from the Actions tab. No secret needed: GitHub signs in for this repository (OIDC), which is allowed to publish under
+# io.github.undercurrent-works. A version that's already listed is skipped, because the registry never changes one.
+name: List Cadence in the MCP registry
+
+on:
+  push:
+    branches: [main]
+    paths: ["arc-mcp/server.json", ".github/workflows/cadence-registry.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: cadence-registry
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: arc-mcp
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is this version listed already?
+        id: listed
+        run: |
+          V=$(jq -r .version server.json)
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.undercurrent-works%2Fcadence/versions/$V")
+          echo "Version $V: registry answered $CODE"
+          if [ "$CODE" = "200" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; echo "Cadence $V is already listed. Nothing to do." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Get the registry's publisher tool (a fixed version, checked against its checksum)
+        if: steps.listed.outputs.yes != '1'
+        run: |
+          curl -fsSL -o /tmp/p.tgz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+          echo "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  /tmp/p.tgz" | sha256sum -c -
+          tar xzf /tmp/p.tgz -C /tmp mcp-publisher
+      - name: Check and publish
+        if: steps.listed.outputs.yes != '1'
+        run: |
+          /tmp/mcp-publisher validate server.json
+          /tmp/mcp-publisher login github-oidc
+          /tmp/mcp-publisher publish server.json
+          echo "Cadence $(jq -r .version server.json) is listed." >> "$GITHUB_STEP_SUMMARY"
