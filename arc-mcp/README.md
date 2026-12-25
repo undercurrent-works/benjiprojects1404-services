@@ -24,14 +24,14 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | `chord_offer` | One offer by id, plus what a taker must approve first |
 | `chord_stats` | Chord OTC usage from the chain (v1, v2, v2.1): fills and USDC volume by month, offers made, active wallets, repeat wallets and repeat counterparties, each fill with maker, taker and tx. Optional `exclude` list. Also at `GET /stats?exclude=0x..,0x..` |
 | `chord_prepare` | Unsigned transactions to create, fill or cancel an offer (approval first when needed), with a plain-English summary. Checks balance, approval, caps, private taker and pause first. Create and fill need `eligibility_confirmed: true` (the user isn't a US/UK person or in the US, UK, mainland China, Cuba, Iran, North Korea or Syria) and are refused from those countries; cancel always works |
-| `chord_token_check` | The same code check Chord's site runs on unlisted tokens: upgradeable, mint/pause/block/tax powers, live transfer tax. Follows minimal clones; for Argus launchpad tokens, also the token kind, its buy/sell tax on pool trades and what the creator can still change |
+| `chord_token_check` | The same code check Chord's site runs on unlisted tokens: upgradeable (every proxy kind seen on Arc, including the older one EURC and cirBTC use, with the implementation's address), mint/pause/block/tax powers, live transfer tax. Follows minimal clones; for Argus launchpad tokens, also the token kind, its buy/sell tax on pool trades and what the creator can still change |
 
 ## Pro tools (paid per call with x402)
 
 | Tool | Price | What it does |
 |---|---|---|
 | `pro_wallet_report` | $0.005 | Every ERC-20 an address holds (with the explorer's USD estimate and scam flags), wallet or contract (e.g. a Safe), creator, its 20 latest token transfers with counterparties, and its open Chord OTC offers |
-| `pro_token_report` | $0.005 | The `chord_token_check` code check plus holders count, supply, 24h volume, top 10 holders by type (burn, pool, contract, wallet), concentration outside burns and pools, and Riptide rug alarms in the last 30 days |
+| `pro_token_report` | $0.005 | The `chord_token_check` code check plus holders count, supply, 24h volume, top 10 holders by type (burn, pool, contract, wallet), concentration outside burns and pools, and Riptide rug alarms in the last 30 days. Supply and holder balances are read from the chain at one block, given in `read_at`, so anyone can repeat them; the holder count is the explorer's own |
 
 The agent pays in USDC on Arc or Base with [x402](https://x402.org) v2, scheme `exact` (an EIP-3009 authorization it signs),
 networks `eip155:5042` (Arc) and `eip155:8453` (Base), settled by [Circle's Facilitator Service](https://developers.circle.com/facilitator-service),

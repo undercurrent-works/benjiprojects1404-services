@@ -13,8 +13,9 @@ import { CRESCENT_SYMS, makeLink, parseLink, matchLink } from "./crescent.js";
 import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, baseCall, NETWORKS, PAID_ON } from "./x402.js";
+import { findCode, scan } from "./proxy.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.2" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.3" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CN: "mainland China", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -112,6 +113,18 @@ async function rpc(env, method, params) {
   }
   throw new Error("Arc RPC unavailable: " + failures.join("; "));
 }
+// Several reads in one request. Public nodes sometimes skip part of a batch, so anything missing is read again on its own;
+// it throws if that fails too, so an answer is never partly guessed.
+async function rpcBatch(env, calls) {
+  const out = new Array(calls.length).fill(null);
+  try {
+    const r = await fetch(PUBLIC_RPCS[rpcTurn++ % PUBLIC_RPCS.length][1], { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }))) });
+    const j = await r.json();
+    if (Array.isArray(j)) for (const x of j) if (x && !x.error && x.result != null && x.id in out) out[x.id] = x.result;
+  } catch { /* read them one by one below */ }
+  return Promise.all(out.map((v, i) => v ?? rpc(env, calls[i][0], calls[i][1])));
+}
 const call = (env, to, data) => rpc(env, "eth_call", [{ to, data }, "latest"]);
 const chordAddr = env => (env.CHORD_OTC && isAddr(env.CHORD_OTC) ? env.CHORD_OTC : CHORD).toLowerCase();
 const isV21 = env => !!CHORD_V21 && chordAddr(env) === CHORD_V21.toLowerCase();
@@ -139,7 +152,6 @@ async function tokenMeta(env, addr) {
 // ---------- Argus launchpad tokens (argus.world) ----------
 // Argus launches three kinds of token, each from its own portal. In all three, wallet-to-wallet transfers are never
 // taxed (read from the verified sources), so they settle on Chord; the creator's tax is only charged on pool trades.
-const CLONE_RE = /^0x363d3d373d3d3d363d73([0-9a-fA-F]{40})5af43d82803e903d91602b57fd5bf3$/;
 const ARGUS_SEL = { portal: "6425666b", currentTaxes: "0xeb1e7387", graduated: "0xe7c2b772", taxExpiry: "0x9963b6a4",
   hook: "0x7f5a7c7b", buyTaxBps: "0xc473413a", sellTaxBps: "0xcffd129c", totalFeeBpsOf: "0x9b5973ed" };
 const ARGUS_PORTALS = {
@@ -468,17 +480,10 @@ const TOOLS = [
     async run({ token }, env) {
       if (!isAddr(token)) throw new Error("token must be a 0x address");
       const a = token.toLowerCase(), meta = await tokenMeta(env, a);
-      const code = await rpc(env, "eth_getCode", [a, "latest"]);
-      if (!code || code === "0x") return { token: a, verdict: "no contract at this address" };
-      const [impl, beacon] = await Promise.all(["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"]
-        .map(slot => rpc(env, "eth_getStorageAt", [a, slot, "latest"])));
-      let logic = code, upgradeable = false, clone = null;
-      // EIP-1167 minimal clone (Argus and most launchpads): fixed forever, but the real code lives at the target.
-      const m = CLONE_RE.exec(code);
-      if (m) { clone = "0x" + m[1].toLowerCase(); logic = await rpc(env, "eth_getCode", [clone, "latest"]); }
-      else if (BigInt(impl) > 0n) { upgradeable = true; logic = await rpc(env, "eth_getCode", ["0x" + impl.slice(26), "latest"]); }
-      else if (BigInt(beacon) > 0n) { upgradeable = true; try { const bi = await call(env, "0x" + beacon.slice(26), "0x5c60da1b"); logic = await rpc(env, "eth_getCode", ["0x" + bi.slice(26), "latest"]); } catch {} }
-      const sels = new Set(); for (const c of upgradeable ? [logic, code] : [logic]) { const h = c.slice(2); for (let i = 0; i < h.length;) { const op = parseInt(h.substr(i, 2), 16); i += 2; if (op >= 0x60 && op <= 0x7f) { if (op === 0x63) sels.add(h.substr(i, 8)); else if (op === 0x62) sels.add("00" + h.substr(i, 6)); i += (op - 0x5f) * 2; } } }
+      const c = await findCode((m, p) => rpc(env, m, p), a);
+      if (!c) return { token: a, verdict: "no contract at this address" };
+      const { upgradeable, implementation } = c, clone = c.kind === "clone" ? implementation : null;
+      const sels = new Set([...scan(c.logic).sels, ...(c.logic !== c.code ? scan(c.code).sels : [])]);
       const POW = { "mint new tokens": ["40c10f19", "a0712d68", "4e6ec247", "449a52f8", "cc872b66"], "block wallets": ["f9f92be4", "44337ea1", "153b0d1e", "455a4396", "342aa8b5", "9c0db5f3", "ffecf516", "00b8cf2a", "a0e38492", "8d1fdf2f"],
         "pause transfers": ["8456cb59", "16c38b3c"], "change a transfer tax": ["69fe0e2d", "0b78f9c0", "2e5bb6ff", "c647b20e", "6db79437", "0cc835a3", "8b4cee08", "061c82d0", "8095d564", "c17b5b8c", "7ce3489b"],
         "cap wallet sizes": ["ec28438a", "5d0044ca", "d543dbeb", "203e727e", "c18bc195", "ea1644d5"], "switch trading off": ["8a8c523c", "c9567bf9", "c2e5ec04", "8f70ccf7", "293230b8"] };
@@ -491,9 +496,11 @@ const TOOLS = [
         if (!sels.has(x)) continue;
         try { const v = BigInt((await call(env, a, "0x" + x)).slice(0, 66)); if (v > 0n && v < 10n ** 6n) { tax = "0x" + x; break; } } catch {}
       }
-      const flags = [...(tax ? ["charges a transfer tax, so a Chord trade with it will fail"] : []), ...(upgradeable ? ["upgradeable: its code can be replaced"] : []), ...powers.map(p => "the owner can " + p)];
+      const flags = [...(tax ? ["charges a transfer tax, so a Chord trade with it will fail"] : []), ...(upgradeable ? ["upgradeable: its code can be replaced"] : upgradeable === null ? ["a proxy: its real code is in another contract that we couldn't find, so it may be replaceable"] : []),
+        ...powers.map(p => "its owner, or an account with that role, can " + p)];
       return { token: a, symbol: meta.sym, listed_on_chord: meta.listed, owner: owner && !renounced ? owner : renounced ? "renounced" : null,
-        ...(clone ? { code: `minimal clone of ${clone}: fixed, can't be upgraded` } : {}), ...(argus ? { argus } : {}),
+        upgradeable, ...(implementation && !clone ? { implementation } : {}),
+        ...(clone ? { code: `minimal clone of ${clone}: fixed, can't be upgraded` } : c.kind === "custom" && upgradeable === false ? { code: `proxy to ${implementation}: fixed, can't be upgraded` } : {}), ...(argus ? { argus } : {}),
         flags, clean: !flags.length, note: meta.listed ? "Listed on Chord (official tokens like USDC and EURC are upgradeable by design)." : "Facts read from the code, not a rating. Always check the address is the token you mean." };
     },
   },
@@ -569,12 +576,13 @@ const PRO_TOOLS = [
   {
     name: "pro_token_report",
     price: 5000n, // $0.005
-    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, Uniswap pool, contract, wallet), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Facts, not a rating. Read-only.",
+    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, Uniswap pool, contract, wallet), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Supply and holder balances are read at one block, which the report names, so they can be checked. Facts, not a rating. Read-only.",
     inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc" } }, required: ["token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     summary: "Deep safety and holder report on any Arc token",
     example: { token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1" },
-    outputExample: { symbol: "EURC", upgradeable: true, flags: ["upgradeable: its code can be replaced"], holders_count: 1520,
+    outputExample: { symbol: "EURC", flags: ["upgradeable: its code can be replaced", "its owner, or an account with that role, can mint new tokens"], upgradeable: true, implementation: "0x…",
+      read_at: { block: 38170588, time: "2026-12-25T06:01:00.000Z" }, holders_count: 73504,
       top_holders: [{ address: "0x…", kind: "liquidity pool", pct_of_supply: 12.4 }],
       concentration: { top10_outside_burn_and_pools_pct: 31.2, largest_single_holder_pct: 9.8 }, riptide_rug_alarms_30d: [] },
     async run({ token }, env) {
@@ -583,22 +591,35 @@ const PRO_TOOLS = [
       const check = await TOOLS.find(t => t.name === "chord_token_check").run({ token: a }, env);
       if (check.verdict) return check;
       const [info, holders, alarms] = await Promise.all([explorer(`/tokens/${a}`), explorer(`/tokens/${a}/holders`), riptide(env, "/api/events?days=30").catch(() => null)]);
-      const dec = Number(info?.decimals ?? 18), supply = BigInt(info?.total_supply || 0);
-      const pct = v => supply ? +(Number((BigInt(v) * 1000000n) / supply) / 10000).toFixed(2) : null;
-      const top = (holders?.items || []).slice(0, 10).map(h => {
-        const l = label(h.address);
-        const kind = l === "burn address" ? "burn" : /pool|pair/i.test(l || "") ? "liquidity pool" : h.address?.is_contract ? "contract" : "wallet";
-        return { address: h.address?.hash, label: l, kind, amount: fromUnits(BigInt(h.value || 0), dec), pct_of_supply: pct(h.value || 0) };
-      });
+      const dec = Number(info?.decimals ?? 18);
+      const list = (holders?.items || []).slice(0, 10).filter(h => isAddr(h.address?.hash)).map(h => ({ address: h.address.hash, l: label(h.address), contract: !!h.address.is_contract, value: BigInt(h.value || 0) }));
+      let supply = BigInt(info?.total_supply || 0), read_at = null;
+      // Arc's explorer knows who the biggest holders are, but its balances can be a moment behind. So the supply and those
+      // balances are read from the chain, all at one block, and the report says which: anyone can repeat it at that block.
+      try {
+        const latest = await rpc(env, "eth_getBlockByNumber", ["latest", false]);
+        if (!latest?.number) throw new Error("no block");
+        const [sup, ...bal] = await rpcBatch(env, [["eth_call", [{ to: a, data: "0x18160ddd" }, latest.number]],
+          ...list.map(h => ["eth_call", [{ to: a, data: "0x70a08231" + h.address.slice(2).toLowerCase().padStart(64, "0") }, latest.number]])]);
+        const got = bal.map(x => BigInt(x.slice(0, 66)));
+        supply = BigInt(sup.slice(0, 66)); list.forEach((h, i) => { h.value = got[i]; });
+        read_at = { block: parseInt(latest.number, 16), time: new Date(parseInt(latest.timestamp, 16) * 1000).toISOString() };
+      } catch { /* keep the explorer's numbers; read_at stays null and the note says so */ }
+      const pct = v => supply ? +(Number((v * 1000000n) / supply) / 10000).toFixed(2) : null;
+      const top = list.sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0)).map(h => ({ address: h.address, label: h.l,
+        kind: h.l === "burn address" ? "burn" : /pool|pair/i.test(h.l || "") ? "liquidity pool" : h.contract ? "contract" : "wallet",
+        amount: fromUnits(h.value, dec), pct_of_supply: pct(h.value), value: h.value }));
       const other = top.filter(h => h.kind === "wallet" || h.kind === "contract");
       const sym = (info?.symbol || check.symbol || "").toUpperCase();
-      return { ...check, name: info?.name || null, holders_count: info?.holders_count ? Number(info.holders_count) : null,
+      return { ...check, name: info?.name || null, read_at, holders_count: info?.holders_count ? Number(info.holders_count) : null,
         total_supply: supply ? fromUnits(supply, dec) : null, volume_24h_usd: info?.volume_24h ? Number(info.volume_24h) : null,
-        explorer_reputation: info?.reputation || null, top_holders: top,
-        concentration: { top10_outside_burn_and_pools_pct: +other.reduce((s, h) => s + (h.pct_of_supply || 0), 0).toFixed(2),
+        explorer_reputation: info?.reputation || null, top_holders: top.map(({ value, ...h }) => h),
+        concentration: { top10_outside_burn_and_pools_pct: pct(other.reduce((t, h) => t + h.value, 0n)) ?? 0,
           largest_single_holder_pct: other[0]?.pct_of_supply ?? 0 },
         riptide_rug_alarms_30d: alarms ? (alarms.rows || []).filter(e => String(e.pair || "").toUpperCase().includes(sym) && sym).map(e => ({ at: new Date(e.ts * 1000).toISOString(), pair: e.pair, kind: e.kind, change_pct: +(e.change * 100).toFixed(1) })) : null,
-        note: "Facts from the token's code and Arc's explorer, not a rating or advice." };
+        sources: { code: "Arc, latest block", total_supply_and_top_holder_balances: read_at ? `Arc, block ${read_at.block}` : "Arc's explorer (the chain couldn't be read at one block just now)",
+          holders_count_and_who_the_top_holders_are: "Arc's explorer, which can be a moment behind the chain" },
+        note: "Facts from the token's code, the chain and Arc's explorer, not a rating or advice." };
     },
   },
 ];
