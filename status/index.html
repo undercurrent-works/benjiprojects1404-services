@@ -75,6 +75,19 @@ const CHECKS = [
       const age = now() - Math.floor(Date.parse(j.updated) / 1000);
       return { s: fresh(age, 900, 1800), d: `Updated ${ago(age)} · ${(j.tickers || []).length} pools` };
     } },
+  { name: "Reef MCP", what: "AI access to Reef, Nodal and Handshake", run: async () => {
+      const j = await get("https://mcp.reefdex.fyi/");
+      return { s: "ok", d: `Answering · v${j.version || "?"} · ${(j.tools || []).length} tools` };
+    } },
+  { name: "Token logos and profiles", what: "Logos and descriptions on Reef, Nodal and the Kitchen", run: async () => {
+      const j = await get("https://logos.reefdex.fyi/logos/1404");
+      const n = Array.isArray(j) ? j.length : Object.keys(j.logos || j.tokens || j).length;
+      return { s: "ok", d: `Answering${n ? ` · ${n} token${n === 1 ? "" : "s"}` : ""}` };
+    } },
+  { name: "BlockDAG public nodes", what: "The shared list every chain 1404 site reads from", run: async () => {
+      const r = (await get("https://nodaldex.fyi/api/rpcs")).rpcs || [], up = r.filter((x) => x && x.usable).length;
+      return { s: up >= 3 ? "ok" : up ? "warn" : "bad", d: `${up} of ${r.length} public nodes answering` };
+    } },
   { name: "Riptide", what: "Arc market monitor and Riptide Sonar alerts (every 5 minutes)", run: async () => {
       const j = await get("https://riptide.benjiprojects1404.workers.dev/api/latest");
       const ts = Math.max(0, ...(j.rows || []).map((r) => r.ts || 0)), age = now() - ts;
