@@ -26,8 +26,29 @@ const RISKY = /^_?(mint|pause|unpause|freeze|unfreeze|blacklist|blocklist|block|
 // Signs of control that a renounced owner() doesn't remove: access roles, a pending owner, upgrade or diamond controls.
 const ADMIN_CONTROL = /^(grantRole|revokeRole|getRoleAdmin|DEFAULT_ADMIN_ROLE|pendingOwner|acceptOwnership|upgradeTo|upgradeToAndCall|proxiableUUID|changeAdmin|setImplementation|diamondCut)$/;
 const fnSig = (x) => `${x.name}(${(x.inputs || []).map((i) => i.type).join(",")})`;
-// EIP-1967 implementation and beacon slots: a value in either means the token is an upgradeable proxy.
-const PROXY_SLOTS = ["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"];
+// Where a proxy keeps the address of its real code: the standard slots (EIP-1967, its beacon and EIP-1822) and
+// OpenZeppelin's older one, which Circle's own tokens still use. A value in any of them means an upgradeable proxy.
+const PROXY_SLOTS = ["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50",
+  "0xc5f16f0fcc639fa48a6947836d9850f504798523bf8c9a3a87d5876cf622bcf7", "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3"];
+const CLONE = /^0x363d3d373d3d3d363d73[0-9a-f]{40}5af43d82803e903d91602b57fd5bf3$/i; // a minimal clone: a fixed copy
+// A contract that hands its calls to other code (DELEGATECALL) and has no transfer() of its own is a proxy too, wherever
+// it keeps the address.
+function forwardsCalls(code) {
+  const h = (code || "0x").slice(2).toLowerCase();
+  if (h.includes("a9059cbb")) return false; // transfer(address,uint256)
+  for (let i = 0; i < h.length;) { const op = parseInt(h.substr(i, 2), 16); i += 2; if (op === 0xf4) return true; if (op >= 0x60 && op <= 0x7f) i += (op - 0x5f) * 2; }
+  return false;
+}
+// true = its code can be replaced, false = it can't, "hidden" = a proxy whose real code we can't find, null = a node didn't
+// answer. implementation(addr) returns the address the token says it runs, or null.
+export async function proxyState(a, getCode, getSlot, implementation) {
+  const [code, ...vals] = await Promise.all([getCode(a), ...PROXY_SLOTS.map((sl) => getSlot(a, sl))]);
+  if (!code || vals.some((v) => !v)) return null;
+  if (vals.some((v) => BigInt(v) !== 0n)) return true;
+  if (CLONE.test(code) || !forwardsCalls(code)) return false;
+  const to = await implementation(a).catch(() => null);
+  return to && BigInt(to) !== 0n ? !code.toLowerCase().includes(to.slice(2).toLowerCase()) : "hidden"; // written into its own code = fixed
+}
 // abi: verified ABI; owner / pendingOwner: addresses read from the chain or null; proxy: true, false, or null (couldn't read);
 // token: the token's address, for the hand-reviewed list.
 // Returns [state, text] lines. Wording says only what was checked: a clean result is "none found", not "none exist".
@@ -36,6 +57,7 @@ export function adminLines(abi, owner, pendingOwner, proxy, burnSet, token) {
   const fns = (abi || []).filter((x) => x.type === "function");
   if (proxy === true) lines.push(["warn", "Upgradeable contract: whoever controls the upgrade can change its code"]);
   else if (proxy === null) lines.push(["na", "Upgradeable or not: couldn't check"]);
+  else if (proxy === "hidden") lines.push(["bad", "Proxy with hidden code: it runs another contract's code that can't be found, so nobody can check what it does"]);
   if (!fns.length) { lines.push(["na", "Admin powers: the verified code lists no functions, so they couldn't be checked"]); return lines; }
   const extra = fns.filter((x) => x.stateMutability !== "view" && x.stateMutability !== "pure" && !STD_SIGS.has(fnSig(x)) && !OWNERSHIP_SIGS.has(fnSig(x)));
   const risky = [...new Set(extra.filter((x) => (STD_NAMES.has(x.name) || RISKY.test(x.name)) && !/^renounce/i.test(x.name)).map((x) => x.name))];
@@ -262,13 +284,15 @@ async function tokenSafety({ token }) {
     const reads = await batch([
       { method: "eth_call", params: [{ to: a, data: "0x8da5cb5b" }, "latest"] },
       { method: "eth_call", params: [{ to: a, data: "0xe30c3978" }, "latest"] },
-      ...PROXY_SLOTS.map((sl) => ({ method: "eth_getStorageAt", params: [a, sl, "latest"] })),
     ]).catch(() => null);
     const addrOf = (o) => (o && o.length === 66 ? "0x" + o.slice(26) : null);
     const owner = has("owner") && reads ? addrOf(reads[0]) : null;
     const pending = has("pendingOwner") && reads ? addrOf(reads[1]) : null;
-    const slots = reads ? reads.slice(2) : [];
-    const proxy = !reads || slots.some((v) => !v) ? null : slots.some((v) => BigInt(v) !== 0n);
+    const one = async (method, params) => (await batch([{ method, params }]))[0];
+    // The code and the four slots go out as one request.
+    const pre = await batch([{ method: "eth_getCode", params: [a, "latest"] }, ...PROXY_SLOTS.map((sl) => ({ method: "eth_getStorageAt", params: [a, sl, "latest"] }))]).catch(() => null);
+    const proxy = !pre ? null : await proxyState(a, async () => pre[0], async (x, sl) => pre[1 + PROXY_SLOTS.indexOf(sl)],
+      async (x) => addrOf(await one("eth_call", [{ to: x, data: "0x5c60da1b" }, "latest"]))).catch(() => null);
     items.push(["ok", "Source code verified"], ...adminLines(abi, owner, pending, proxy, BURN, a));
   }
   // Transfer tax settings
