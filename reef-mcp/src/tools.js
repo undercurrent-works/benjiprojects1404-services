@@ -30,24 +30,38 @@ const fnSig = (x) => `${x.name}(${(x.inputs || []).map((i) => i.type).join(",")}
 // OpenZeppelin's older one, which Circle's own tokens still use. A value in any of them means an upgradeable proxy.
 const PROXY_SLOTS = ["0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50",
   "0xc5f16f0fcc639fa48a6947836d9850f504798523bf8c9a3a87d5876cf622bcf7", "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3"];
-const CLONE = /^0x363d3d373d3d3d363d73[0-9a-f]{40}5af43d82803e903d91602b57fd5bf3$/i; // a minimal clone: a fixed copy
-// A contract that hands its calls to other code (DELEGATECALL) and has no transfer() of its own is a proxy too, wherever
-// it keeps the address.
-function forwardsCalls(code) {
-  const h = (code || "0x").slice(2).toLowerCase();
-  if (h.includes("a9059cbb")) return false; // transfer(address,uint256)
-  for (let i = 0; i < h.length;) { const op = parseInt(h.substr(i, 2), 16); i += 2; if (op === 0xf4) return true; if (op >= 0x60 && op <= 0x7f) i += (op - 0x5f) * 2; }
-  return false;
+// What a contract's own code says about the code it runs. null: it has its own transfer(), or never hands its calls to
+// other code. Otherwise it's a proxy: { to } when the address is written into its code and nothing is looked up, so it can
+// never change (every shape of minimal clone too), or {} when it has to look the address up somewhere.
+function proxyOf(code) {
+  let h = (code || "0x").slice(2).toLowerCase();
+  if (h.includes("a9059cbb")) return null; // transfer(address,uint256)
+  const clone = h.length < 1000 && /73([0-9a-f]{40})5af4/.exec(h); // PUSH20 address, GAS, DELEGATECALL
+  if (clone) return { to: "0x" + clone[1] };
+  const tail = parseInt(h.slice(-4), 16) * 2 + 4; // the compiler's note at the end is data, not code
+  if (tail < h.length && /^a[1-4]/.test(h.slice(-tail))) h = h.slice(0, -tail);
+  let hands = false, looks = false;
+  const at = new Set();
+  for (let i = 0; i < h.length;) {
+    const op = parseInt(h.substr(i, 2), 16), n = op >= 0x60 && op <= 0x7f ? (op - 0x5f) * 2 : 0, v = h.substr(i + 2, n);
+    i += 2 + n;
+    if (op === 0xf4) hands = true; // DELEGATECALL
+    if ([0x54, 0x5c, 0xf1, 0xf2, 0xfa].includes(op)) looks = true; // reads storage, or asks another contract
+    if (/^(0{24})?[0-9a-f]{40}$/.test(v) && !/f{40}$/.test(v) && BigInt("0x" + v) > 2n ** 80n) at.add(v.slice(-40));
+  }
+  return !hands ? null : !looks && at.size === 1 ? { to: "0x" + [...at][0] } : {};
 }
 // true = its code can be replaced, false = it can't, "hidden" = a proxy whose real code we can't find, null = a node didn't
 // answer. implementation(addr) returns the address the token says it runs, or null.
 export async function proxyState(a, getCode, getSlot, implementation) {
   const [code, ...vals] = await Promise.all([getCode(a), ...PROXY_SLOTS.map((sl) => getSlot(a, sl))]);
   if (!code || vals.some((v) => !v)) return null;
+  const own = proxyOf(code);
+  if (own && own.to) return false;
   if (vals.some((v) => BigInt(v) !== 0n)) return true;
-  if (CLONE.test(code) || !forwardsCalls(code)) return false;
+  if (!own) return false;
   const to = await implementation(a).catch(() => null);
-  return to && BigInt(to) !== 0n ? !code.toLowerCase().includes(to.slice(2).toLowerCase()) : "hidden"; // written into its own code = fixed
+  return to && BigInt(to) !== 0n ? true : "hidden";
 }
 // abi: verified ABI; owner / pendingOwner: addresses read from the chain or null; proxy: true, false, or null (couldn't read);
 // token: the token's address, for the hand-reviewed list.

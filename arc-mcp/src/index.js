@@ -500,7 +500,7 @@ const TOOLS = [
         ...powers.map(p => "its owner, or an account with that role, can " + p)];
       return { token: a, symbol: meta.sym, listed_on_chord: meta.listed, owner: owner && !renounced ? owner : renounced ? "renounced" : null,
         upgradeable, ...(implementation && !clone ? { implementation } : {}),
-        ...(clone ? { code: `minimal clone of ${clone}: fixed, can't be upgraded` } : c.kind === "custom" && upgradeable === false ? { code: `proxy to ${implementation}: fixed, can't be upgraded` } : {}), ...(argus ? { argus } : {}),
+        ...(clone ? { code: `minimal clone of ${clone}: fixed, can't be upgraded` } : {}), ...(argus ? { argus } : {}),
         flags, clean: !flags.length, note: meta.listed ? "Listed on Chord (official tokens like USDC and EURC are upgradeable by design)." : "Facts read from the code, not a rating. Always check the address is the token you mean." };
     },
   },
