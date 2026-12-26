@@ -2,6 +2,7 @@
 // Kitchen and Reef.
 //   GET  /logos/1404                 { tokens: { <token>: "<version>" } } for every token with a logo
 //   GET  /logo/1404/<token>          the image (PNG or WebP), 404 if none
+//   GET  /logo/1404/<token>/card     the same logo prepared for Reef's share picture (see card.js), 404 if none
 //   POST /logo/1404/<token>          { image: <base64>, time, signature }            set or replace
 //   POST /logo/1404/<token>/remove   { time, signature }                              remove
 //   GET  /profiles/1404              { tokens: { <token>: <updated> } } for every token with a profile
@@ -15,6 +16,7 @@
 // The wallet signs a plain-text message (no transaction, no gas). Nothing here holds funds or keys.
 import { verifyMessage, getAddress } from "ethers";
 import { checkImage, setMessage, removeMessage } from "./image.js";
+import { cardLogo } from "./card.js";
 import { cleanProfile, profileMessage, claimMessage, cancelMessage, eligibleFrom, ctoState, shareBps, MIN_SHARE_BPS, NOTICE_DAYS, DAY } from "./profile.js";
 
 const CHAIN = "1404";
@@ -191,6 +193,8 @@ async function handle(req, env) {
       "content-security-policy": "default-src 'none'", "cache-control": url.searchParams.get("v") ? "public, max-age=31536000, immutable" : "public, max-age=3600" } });
   }
 
+  if (req.method === "GET" && p.length === 4 && p[3] === "card") return cardRoute(env, token);
+
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   let body;
   try { body = await req.json(); } catch { return json({ error: "send JSON" }, 400); }
@@ -216,6 +220,7 @@ async function handle(req, env) {
   const idx = await index(env);
   if (remove) {
     await env.LOGOS.delete("logo:" + CHAIN + ":" + token);
+    await env.LOGOS.delete("card:" + CHAIN + ":" + token);
     delete idx[token];
     await env.LOGOS.put("index:" + CHAIN, JSON.stringify(idx));
     return json({ ok: true, removed: token, by: getAddress(signer), as: why });
@@ -225,6 +230,22 @@ async function handle(req, env) {
   idx[token] = v;
   await env.LOGOS.put("index:" + CHAIN, JSON.stringify(idx));
   return json({ ok: true, token, version: v, url: `${url.origin}/logo/1404/${token}?v=${v}`, by: getAddress(signer), as: why });
+}
+
+// The logo for the share picture. Made the first time it's asked for and kept until the logo changes; a logo that can't
+// be prepared is remembered too, so it isn't tried on every request.
+async function cardRoute(env, token) {
+  const none = () => new Response("no logo", { status: 404, headers: { ...CORS, "cache-control": "public, max-age=300" } });
+  const give = (b) => (b && b.byteLength ? new Response(b, { headers: { ...CORS, "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "cache-control": "public, max-age=3600" } }) : none());
+  const [logo, made] = await Promise.all([`logo:${CHAIN}:${token}`, `card:${CHAIN}:${token}`].map((k) => env.LOGOS.getWithMetadata(k, "arrayBuffer")));
+  if (!logo.value) return none();
+  const sha = (logo.metadata && logo.metadata.sha) || hex(await crypto.subtle.digest("SHA-256", logo.value));
+  if (made.value && made.metadata && made.metadata.sha === sha) return give(made.value);
+  let card = new Uint8Array(0);
+  try { card = await cardLogo(new Uint8Array(logo.value), (logo.metadata && logo.metadata.type) || "image/png", async (b) => (await import("./webp.js")).decodeWebp(b)); }
+  catch (e) { console.log("card logo", token, e && e.message); }
+  await env.LOGOS.put(`card:${CHAIN}:${token}`, card, { metadata: { sha } });
+  return give(card);
 }
 
 async function profileRoutes(req, env, p, token) {
