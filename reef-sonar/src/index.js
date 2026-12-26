@@ -226,6 +226,15 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       await saveKey(env, "terminal", { ...t, block: st.lastBlock || null }); // block: the latest block indexed
     });
 
+    // 7. the scoreboard, every five minutes: it counts every swap there has been, so it's done here once instead of on
+    // every visit to Reef's home page
+    await step("scoreboard", async () => {
+      if (now - (st.boardAt || 0) < 290) return;
+      await H.ensureSchema(env.DB);
+      await saveKey(env, "scoreboard", await H.scoreboard(env.DB, now, BOARD_DAYS));
+      st.boardAt = now;
+    });
+
     // 8. Live contract checks, hourly: the fuzz-tested rules, read from the real chain (see checks.js)
     await step("live checks", async () => {
       if (now - ((st.checks && st.checks.at) || 0) < 3600 || !pairs.length) return;
@@ -384,7 +393,6 @@ async function deliver(dests, alerts, errors) {
 // Chain-wide counts from the BlockDAG explorer, with how far behind the chain it is. When it's well behind, its
 // counts aren't today's, so the scoreboard shows them as "catching up" rather than as current.
 const EXPLORER = "https://explorer.east.bdag-us.org";
-export const SYNC_SLACK = 20000; // blocks (about half an hour at today's block time)
 export async function chainWide(chainBlock, fetchImpl = fetch) {
   try {
     const r = await fetchImpl(EXPLORER + "/api/v2/stats", { signal: AbortSignal.timeout(5000) });
@@ -392,54 +400,99 @@ export async function chainWide(chainBlock, fetchImpl = fetch) {
     const j = await r.json(), indexed = Number(j.total_blocks) || null;
     const behind = chainBlock && indexed ? Math.max(0, chainBlock - indexed) : null;
     return { source: EXPLORER, available: true, indexedBlock: indexed, chainBlock, behindBlocks: behind,
-      inSync: behind !== null && behind <= SYNC_SLACK,
+      inSync: behind !== null && behind <= H.SYNC_SLACK,
       totalTransactions: Number(j.total_transactions) || null, totalAddresses: Number(j.total_addresses) || null,
       avgBlockTimeMs: Number(j.average_block_time) || null };
   } catch (_) { return { source: EXPLORER, available: false }; }
 }
 
+const BOARD_DAYS = 30, BOARD_STALE = 1800; // days kept ready, and how old (seconds) they may be before a visitor's request counts again
+export async function board(env, now, days) {
+  const n = Math.max(7, Math.min(90, days || BOARD_DAYS));
+  const kept = n <= BOARD_DAYS ? await loadKey(env, "scoreboard").catch(() => null) : null;
+  if (!kept || now - kept.updated > BOARD_STALE) return H.scoreboard(env.DB, now, n);
+  return { ...kept, days: n, reef: { ...kept.reef, daily: kept.reef.daily.slice(-n) } };
+}
+
+// Every answer is the same for everyone, so it's kept at Cloudflare for as long as its own cache-control says, and a busy
+// day doesn't read the database once per visitor. Only the settings each address understands count, rounded to a few sizes:
+// otherwise made-up settings would each be a new question for the database.
+const SETTINGS = { "/api/terminal": [], "/api/candles": ["pair", "tf", "limit"], "/api/trades": ["pair", "limit"], "/api/early": ["pair", "blocks"], "/api/race": ["limit"], "/api/scoreboard": ["days"] };
+const SIZES = { "/api/candles": [168, 300, 1000], "/api/trades": [8, 25, 50, 200], "/api/early": [10, 100], "/api/race": [30, 40, 100], "/api/scoreboard": [7, 30, 90] };
+const sizeFor = (path, v) => { const all = SIZES[path], n = Number(v); return !(n > 0) ? null : all.find((x) => x >= n) ?? all[all.length - 1]; };
+// Asked for fewer than the size that's kept: give exactly what was asked for.
+export function trim(path, j, n, now) {
+  if (path === "/api/trades" && j.trades) return { ...j, trades: j.trades.slice(0, Math.max(1, n)) };
+  if (path === "/api/race" && j.week) return { ...j, week: { ...j.week, rows: j.week.rows.slice(0, n) }, lastWeek: { ...j.lastWeek, rows: j.lastWeek.rows.slice(0, n) } };
+  if (path === "/api/scoreboard" && j.reef) { const d = Math.max(7, n); return { ...j, days: d, reef: { ...j.reef, daily: j.reef.daily.slice(-d) } }; }
+  if (path === "/api/candles" && j.candles) { const step = H.TF[j.tf], from = Math.floor((now - step * Math.max(10, n)) / step) * step; return { ...j, candles: j.candles.filter((c) => c.t >= from) }; }
+  return j;
+}
+export function question(u) {
+  const url = new URL(u), keep = SETTINGS[url.pathname], out = new URL(url.pathname, "https://data.reefdex.fyi");
+  if (!keep) return null;
+  for (const k of keep) {
+    const v = (url.searchParams.get(k) || "").toLowerCase().slice(0, 60); if (!v) continue;
+    const sized = ["limit", "blocks", "days"].includes(k) ? sizeFor(url.pathname, v) : v;
+    if (sized) out.searchParams.set(k, sized);
+  }
+  return out;
+}
+
 export default {
   async scheduled(_event, env, ctx) { ctx.waitUntil(run(env).then((r) => console.log("run", JSON.stringify(r)))); },
-  async fetch(req, env) {
-    const url = new URL(req.url), q = url.searchParams, now = Math.floor(Date.now() / 1000);
-    const J = (body, maxAge = 30, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json",
-      "access-control-allow-origin": "*", "cache-control": `public, max-age=${maxAge}` } });
-    const okPair = (p) => /^0x[0-9a-f]{40}$/.test(p || "");
-    try {
-      if (url.pathname === "/api/terminal") return J((await loadKey(env, "terminal")) || { pools: [] }, 30);
-      if (url.pathname === "/api/candles") {
-        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
-        await H.ensureSchema(env.DB); return J(await H.candles(env.DB, pair, q.get("tf") || "1h", Number(q.get("limit")) || 300, now), 60);
-      }
-      if (url.pathname === "/api/trades") {
-        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
-        await H.ensureSchema(env.DB); return J(await H.trades(env.DB, pair, Number(q.get("limit")) || 50), 15);
-      }
-      if (url.pathname === "/api/early") {
-        const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
-        await H.ensureSchema(env.DB); return J(await H.early(env.DB, pair, Number(q.get("blocks")) || 10), 120);
-      }
-      if (url.pathname === "/api/race") {
-        await H.ensureSchema(env.DB);
-        const [r, term] = await Promise.all([H.race(env.DB, now, Number(q.get("limit")) || 30), loadKey(env, "terminal").catch(() => null)]);
-        const T = Object.fromEntries(((term && term.pools) || []).map((p) => [p.pair, p]));
-        const add = (x) => ({ ...x, token: (T[x.pair] || {}).token || null, symbol: (T[x.pair] || {}).symbol || null });
-        r.week.rows = r.week.rows.map(add); r.lastWeek.rows = r.lastWeek.rows.map(add);
-        return J(r, 120);
-      }
-      if (url.pathname === "/api/scoreboard") {
-        await H.ensureSchema(env.DB);
-        const [board, st0] = await Promise.all([H.scoreboard(env.DB, now, Number(q.get("days")) || 30), load(env).catch(() => ({}))]);
-        return J({ ...board, chainWide: await chainWide(st0.lastBlock || null) }, 300);
-      }
-    } catch (e) { return J({ error: "data not ready yet" }, 10, 503); }
-    const st = await load(env).catch(() => ({}));
-    const d = destinations(env);
-    return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
-      pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
-      history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
-      api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
-      posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
-      { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
+  async fetch(req, env, ctx) {
+    const ask = req.method === "GET" ? question(req.url) : null, store = ask && typeof caches !== "undefined" ? caches.default : null;
+    let res = store && (await store.match(ask.href).catch(() => null));
+    if (!res) {
+      res = await answer(ask ? new Request(ask.href) : req, env);
+      if (store && res.ok && ctx) ctx.waitUntil(store.put(ask.href, res.clone()).catch(() => {}));
+    }
+    const k = ask && ["limit", "days"].find((x) => ask.searchParams.has(x)), n = k && Math.floor(Number(new URL(req.url).searchParams.get(k)));
+    if (!k || !res.ok || !(n < Number(ask.searchParams.get(k)))) return res;
+    return new Response(JSON.stringify(trim(ask.pathname, await res.json(), n, Math.floor(Date.now() / 1000))), { headers: res.headers });
   },
 };
+
+async function answer(req, env) {
+  const url = new URL(req.url), q = url.searchParams, now = Math.floor(Date.now() / 1000);
+  const J = (body, maxAge = 30, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json",
+    "access-control-allow-origin": "*", "cache-control": `public, max-age=${maxAge}` } });
+  const okPair = (p) => /^0x[0-9a-f]{40}$/.test(p || "");
+  try {
+    if (url.pathname === "/api/terminal") return J((await loadKey(env, "terminal")) || { pools: [] }, 30);
+    if (url.pathname === "/api/candles") {
+      const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+      await H.ensureSchema(env.DB); return J(await H.candles(env.DB, pair, q.get("tf") || "1h", Number(q.get("limit")) || 300, now), 60);
+    }
+    if (url.pathname === "/api/trades") {
+      const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+      await H.ensureSchema(env.DB); return J(await H.trades(env.DB, pair, Number(q.get("limit")) || 50), 15);
+    }
+    if (url.pathname === "/api/early") {
+      const pair = (q.get("pair") || "").toLowerCase(); if (!okPair(pair)) return J({ error: "pair=0x… (a Reef pool address)" }, 60, 400);
+      await H.ensureSchema(env.DB); return J(await H.early(env.DB, pair, Number(q.get("blocks")) || 10), 120);
+    }
+    if (url.pathname === "/api/race") {
+      await H.ensureSchema(env.DB);
+      const [r, term] = await Promise.all([H.race(env.DB, now, Number(q.get("limit")) || 30), loadKey(env, "terminal").catch(() => null)]);
+      const T = Object.fromEntries(((term && term.pools) || []).map((p) => [p.pair, p]));
+      const add = (x) => ({ ...x, token: (T[x.pair] || {}).token || null, symbol: (T[x.pair] || {}).symbol || null });
+      r.week.rows = r.week.rows.map(add); r.lastWeek.rows = r.lastWeek.rows.map(add);
+      return J(r, 120);
+    }
+    if (url.pathname === "/api/scoreboard") {
+      await H.ensureSchema(env.DB);
+      const [b, st0] = await Promise.all([board(env, now, Number(q.get("days"))), load(env).catch(() => ({}))]);
+      return J({ ...b, chainWide: await chainWide(st0.lastBlock || null) }, 300);
+    }
+  } catch (e) { return J({ error: "data not ready yet" }, 10, 503); }
+  const st = await load(env).catch(() => ({}));
+  const d = destinations(env);
+  return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
+    pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
+    history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
+    api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
+    posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
+    { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
+}

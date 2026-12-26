@@ -5,6 +5,9 @@
 
 export const SYNC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1";
 export const START_BLOCK = 22286446; // Reef's factory was deployed here (24 Sep 2026): there is nothing to backfill before it
+// How far (in blocks, about half an hour) the explorer may be behind before its counts are shown as catching up. It lives
+// here because Cloudflare refuses a Worker whose first file exports anything but functions.
+export const SYNC_SLACK = 20000;
 export const TF = { "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
 const WINDOWS = { m5: 300, h1: 3600, h4: 14400, d1: 86400 };
 
@@ -141,9 +144,10 @@ export async function candles(db, pair, tf, limit, now) {
   return { pair, tf: tf in TF ? tf : "1h", unit: "BDAG", candles: out };
 }
 
+// Ordered by time first, which is what the index holds: only the rows shown are read, not the pool's whole history.
 export async function trades(db, pair, limit) {
   const n = Math.max(1, Math.min(200, limit || 50));
-  const r = await db.prepare("SELECT id, block, ts, buy, bdag, tok, price, trader FROM swaps WHERE pair = ?1 ORDER BY block DESC, logi DESC LIMIT ?2").bind(pair, n).all();
+  const r = await db.prepare("SELECT id, block, ts, buy, bdag, tok, price, trader FROM swaps WHERE pair = ?1 ORDER BY ts DESC, block DESC, logi DESC LIMIT ?2").bind(pair, n).all();
   return { pair, unit: "BDAG", trades: (r.results || []).map((x) => ({ tx: x.id.split(":")[0], block: x.block, ts: x.ts, side: x.buy ? "buy" : "sell", bdag: x.bdag, tok: x.tok, price: x.price, trader: x.trader })) };
 }
 
