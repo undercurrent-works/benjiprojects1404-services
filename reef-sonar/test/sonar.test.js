@@ -103,7 +103,7 @@ test("full run: hello on first run, then a Kitchen launch, a big buy and liquidi
   const said = posts.filter((p) => p.to !== "bot");
   assert.equal(said.length, 2, "hello to Telegram and Discord");
   assert.match(said[0].body.text, /Reef Sonar is now posting here/);
-  assert.deepEqual(posts.filter((p) => p.to === "bot").map((p) => p.method), ["setWebhook", "setMyCommands", "setMyDescription", "setMyShortDescription"]);
+  assert.deepEqual(posts.filter((p) => p.to === "bot").map((p) => p.method), ["setWebhook", "setMyCommands", "setMyDescription", "setMyShortDescription", "getChat"]);
 
   // next minute: a Kitchen launch, a 20k BDAG buy, and the pool drained
   const s = (x) => W(x.length) + Buffer.from(x).toString("hex").padEnd(64, "0");

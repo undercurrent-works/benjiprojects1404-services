@@ -13,7 +13,7 @@ import * as A from "./alerts.js";
 import * as H from "./history.js";
 import * as P from "./personal.js";
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -38,7 +38,7 @@ const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5
 const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
 const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
 const MAX_CALLS = 46;         // Cloudflare's free plan allows 50 outside requests a run; messages over that wait a minute
-const HOOK = "https://data.reefdex.fyi/telegram", HOOK_V = 1; // where Telegram delivers messages to the bot; raise V to send its settings again
+const HOOK = "https://data.reefdex.fyi/telegram", HOOK_V = 2; // where Telegram delivers messages to the bot; raise V to send its settings again
 // Reef's own contracts, for "went to Handshake" instead of an address, and so nobody follows one by mistake
 const NAMES = { [ROUTER]: "Reef", [FACTORY]: "Reef", [WBDAG]: "wrapped BDAG", [HANDSHAKE]: "Handshake", [LOCK]: "Reef Lock", [KITCHENS[0]]: "the Kitchen", [KITCHENS[1]]: "the Kitchen" };
 const BF_SPAN = 5000, BF_CHUNKS = 8; // backfill: 40,000 old blocks a minute, newest first, down to Reef's first block
@@ -429,6 +429,20 @@ async function setUpBot(env, st) {
   if (!r.ok) throw new Error("setWebhook " + r.status);
   st.hook = HOOK_V;
   for (const [method, body] of P.PROFILE) await tg(env.TELEGRAM_BOT_TOKEN, method, body).catch(() => {}); // the menu and the bot's own description
+  await wearChannelPicture(env).catch((e) => console.log("picture", e && e.message));
+}
+// The bot wears the channel's picture, so people see it's the same Reef Sonar. Telegram only takes a new upload, so the
+// picture is read from the channel and sent back. Without one, the bot keeps what it has.
+async function wearChannelPicture(env) {
+  const token = env.TELEGRAM_BOT_TOKEN, get = async (method, body) => (await (await tg(token, method, body)).json()).result || {};
+  const photo = env.TELEGRAM_CHAT_ID && (await get("getChat", { chat_id: env.TELEGRAM_CHAT_ID })).photo; if (!photo) return;
+  const file = await get("getFile", { file_id: photo.big_file_id }); if (!file.file_path) return;
+  const pic = await net(`https://api.telegram.org/file/bot${token}/${file.file_path}`); if (!pic.ok) return;
+  const form = new FormData();
+  form.set("photo", JSON.stringify({ type: "static", photo: "attach://pic" }));
+  form.set("pic", new Blob([await pic.arrayBuffer()], { type: "image/jpeg" }), "reef-sonar.jpg");
+  const r = await net(`https://api.telegram.org/bot${token}/setMyProfilePhoto`, { method: "POST", body: form });
+  if (!r.ok) console.log("picture", r.status);
 }
 
 // What people send the bot: one Telegram update a request.

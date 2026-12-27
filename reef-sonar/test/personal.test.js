@@ -76,6 +76,18 @@ test("the list, every trade on and off, and stopping one thing or everything", a
   assert.equal((await you.keeps()).length, 1, "other people's stay");
   assert.match((await me.tap("zzz"))[0].text, /out of date/);
 });
+test("stopping says what was stopped, and one press follows it again", async () => {
+  const db = d1(), me = person(db); await me.say("REEF"); await me.say(ME); await me.say("REEF 200");
+  for (const [stop, what, again, kind] of [["u:t:" + REEF, "REEF", "f:" + REEF, "t"], ["u:w:" + ME, "0xabab…abab", "w:" + ME, "w"], [`u:p:${REEF}>200`, "REEF above 200 BDAG", `p:${REEF}>200`, "p"]]) {
+    const [, off] = await me.tap(stop); assert.equal(off.method, "editMessageText"); assert.equal(off.text, `Stopped. I won't message you about <b>${what}</b> any more.`); assert.ok(!(await me.keeps()).some((k) => k.kind === kind));
+    const b = off.reply_markup.inline_keyboard[0][0]; assert.equal(b.text, "↩️ Follow again"); assert.equal(b.callback_data, again); assert.ok(Buffer.byteLength(again) <= 64);
+    const [, on] = await me.tap(again, "Stopped. I won't…"); assert.equal(on.method, "editMessageText"); assert.ok((await me.keeps()).some((k) => k.kind === kind));
+  }
+  assert.equal((await me.keeps()).length, 3); assert.equal(last(await me.tap("f:" + REEF, "Your own alerts")).method, "sendMessage", "from the list of tokens it's a new message");
+});
+test("/privacy and /developer_info say what's kept and who runs it", async () => {
+  const me = person(d1()); for (const t of ["/privacy", "/developer_info", "/privacy@reefsonar_bot"]) { const [r] = await me.say(t); assert.match(r.text, /What I keep/); assert.match(r.text, /Undercurrent Works/); assert.match(r.text, /\/stop, or blocking me, deletes it/); assert.ok(!r.text.includes("@"), "a name with @ would link to a stranger on Telegram"); } assert.deepEqual(await me.keeps(), []);
+});
 test("a private key or a recovery phrase is deleted and never kept", async () => {
   const db = d1(), me = person(db), words = "ocean ladder puzzle velvet candle orbit marble tunnel garden silver window rocket";
   for (const t of ["f".repeat(64), words, words.toUpperCase()]) { const r = await me.say(t); assert.equal(r[0].method, "deleteMessage"); assert.equal(r[0].message_id, 5); assert.match(r[1].text, /private key or a recovery phrase/); assert.ok(!r[1].text.includes("ocean")); }
@@ -205,6 +217,12 @@ test("300 wallets: about 100 a minute, in batches the nodes accept", async () =>
 });
 
 // ---------- the Worker's address for Telegram ----------
+test("the bot wears the channel's picture, set once", async () => {
+  const env = { DB: d1(), TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@reefsonar" }, world = { height: 1000, rB: 1n, rT: 1n, events: [], swaps: [], picture: true };
+  const posts = fakeNet(world); assert.deepEqual((await run(env, 6000)).errors, []); const set = posts.filter((p) => p.method === "setMyProfilePhoto"); assert.equal(set.length, 1);
+  assert.deepEqual(JSON.parse(set[0].body.photo), { type: "static", photo: "attach://pic" }); assert.equal(set[0].body.pic.type, "image/jpeg"); assert.equal(set[0].body.pic.size, 3); assert.ok(posts.calls <= 50);
+  assert.equal(fakeNet(world).filter(() => true).length, 0); const next = fakeNet(world); await run(env, 6060); assert.equal(next.filter((p) => p.to === "bot").length, 0);
+});
 test("only Telegram can talk to the bot's address, and it sets itself up once", async () => {
   const { env, minute } = await start(); const hook = JSON.parse((await env.DB.prepare("SELECT v FROM state WHERE k = 'hook'").first()).v); assert.match(hook.secret, /^[0-9a-f]{64}$/);
   assert.equal((await minute()).posts.filter((p) => p.to === "bot").length, 0, "not again");
