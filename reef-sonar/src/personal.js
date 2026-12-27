@@ -95,6 +95,10 @@ const say = (text, markup) => ({ text, ...(markup ? { markup } : {}) });
 const HELP = (first) => say([...(first ? [first, ""] : []), "Send me:", "", "• a token's name, like <code>REEF</code>", "• a wallet address, to hear about payments, trades and filled offers", "• a token and a price, like <code>REEF 200</code>", "", "/list shows what you follow. /stop deletes everything, and <code>/stop REEF</code> just that token."].join(LF),
   { inline_keyboard: [[LIST(), url("📖 Reef's guide", "https://reefdex.fyi/docs/")]] });
 
+// Telegram asks bots to say this. /developer_info is the name its standard privacy policy for bots uses.
+const PRIVACY = () => say(["<b>What I keep</b>", "", "Your chat's number, what you follow and since when. I need them to send you the messages. Not your name, your username or what you write.", "", "They're stored with Cloudflare. Nobody else gets them, and they're used for nothing else. /list shows all of it. /stop, or blocking me, deletes it at once.", "", "I'm run by Undercurrent Works, the studio behind Reef. Any question about your data, write to us on X."].join(LF),
+  { inline_keyboard: [[url("✉️ Write on X", "https://x.com/undercurrent107"), url("📄 Telegram's policy for bots", "https://telegram.org/privacy-tpa")], [LIST()]] }); // no @name in the text: Telegram would link it to whoever has that name there
+
 // Something no one should ever send to a bot: a private key, or a recovery phrase (12 to 24 plain words of 3 to 8
 // letters). A transaction's number looks just like a private key with 0x in front, so that one is said differently.
 export function secret(t) {
@@ -109,7 +113,7 @@ const SECRET = (s) => say(s === "maybe" ? "That's a transaction's number, or a p
 
 // The bot's menu, and what it says about itself before someone presses Start (512 characters at most; 120 on its profile).
 export const PROFILE = [
-  ["setMyCommands", { scope: { type: "all_private_chats" }, commands: [{ command: "start", description: "Follow a token, a wallet or a price" }, { command: "list", description: "What you follow, and how to stop it" }, { command: "help", description: "What you can send me" }, { command: "stop", description: "Stop everything and delete it" }] }],
+  ["setMyCommands", { scope: { type: "all_private_chats" }, commands: [{ command: "start", description: "Follow a token, a wallet or a price" }, { command: "list", description: "What you follow, and how to stop it" }, { command: "help", description: "What you can send me" }, { command: "stop", description: "Stop everything and delete it" }, { command: "privacy", description: "What I keep, and how to delete it" }] }],
   ["setMyDescription", { description: "Your own alerts from Reef, the DEX on BlockDAG (chain 1404, community network).\n\nFollow a token, your own wallet or a price, and get a message when something happens: a big move, a trade, a payment, a filled offer.\n\nIt only reads the chain. It never asks for a password, a recovery phrase or a signature." }],
   ["setMyShortDescription", { short_description: "Your own alerts for tokens, wallets and prices on Reef (BlockDAG chain 1404). Reads the chain, never asks you to sign." }],
 ];
@@ -164,9 +168,11 @@ export async function answer(update, { db, pools, own = {}, now }) {
 
   if (cb) {
     const [, op, arg = ""] = /^([a-z]+):?(.*)$/s.exec(cb.data || "") || [], done = (text) => ({ method: "answerCallbackQuery", callback_query_id: cb.id, ...(text ? { text } : {}) });
-    const swap = (m) => ({ ...send(m), method: "editMessageText", message_id: msg.message_id });
+    const swap = (m) => ({ ...send(m), method: "editMessageText", message_id: msg.message_id }), back = /^Stopped/.test(msg.text || "") ? swap : send; // "Follow again" turns the message back into the card
     if (op === "l") return [done(), send(listCard(await mine(), pools))];
-    if (op === "f" && P.has(arg)) return [done(), send(await followToken(arg))];
+    if (op === "f" && P.has(arg)) return [done(), back(await followToken(arg))];
+    if (op === "w" && ADDR.test(arg)) return [done(), back(await followWallet(arg))];
+    const again = op === "p" && readPriceKey(arg); if (again && P.has(again.token)) return [done(), back(await setPrice(P.get(again.token), again.level, again.up ? "up" : "down"))];
     if (op === "a" && P.has(arg)) {
       const had = (await mine()).find((r) => r.kind === "t" && r.key === arg); if (!had) return [done(), send(await followToken(arg))];
       const opt = every(had.opt) ? "" : "all"; await put("t", arg, opt);
@@ -175,7 +181,9 @@ export async function answer(update, { db, pools, own = {}, now }) {
     const u = op === "u" && /^([twp]):(.+)$/.exec(arg);
     if (u) {
       await drop(u[1], u[2]);
-      return [done("Stopped"), swap(/^Your alerts/.test(msg.text || "") ? listCard(await mine(), pools) : say("Stopped. I won't message you about that any more.", { inline_keyboard: [[LIST()]] }))];
+      if (/^Your alerts/.test(msg.text || "")) return [done("Stopped"), swap(listCard(await mine(), pools))];
+      const k = u[1] === "p" && readPriceKey(u[2]), t = P.get(k ? k.token : u[2]), what = k ? `${name(t)} ${k.up ? "above" : "below"} ${fmt(k.level)} BDAG` : t ? name(t) : short(u[2]);
+      return [done("Stopped"), swap(say(`Stopped. I won't message you about ${b(what)} any more.`, { inline_keyboard: [[...(t || u[1] === "w" ? [btn("↩️ Follow again", `${{ t: "f", w: "w", p: "p" }[u[1]]}:${u[2]}`)] : []), LIST()]] }))];
     }
     return [done("That button is out of date. Send /list")];
   }
@@ -183,7 +191,7 @@ export async function answer(update, { db, pools, own = {}, now }) {
   const text = String(msg.text || "").trim().slice(0, 400);
   if (!text) return [send(HELP())];
   const s = secret(text); if (s) return [{ method: "deleteMessage", chat_id: chat, message_id: msg.message_id }, send(SECRET(s))];
-  const cmd = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]+))?$/i.exec(text), c = cmd ? cmd[1].toLowerCase() : "", rest = (cmd ? cmd[2] || "" : text).replace(/\s+/g, " ").trim().slice(0, 120), low = rest.toLowerCase();
+  const cmd = /^\/([a-z0-9_]+)(?:@\w+)?(?:\s+([\s\S]+))?$/i.exec(text), c = cmd ? cmd[1].toLowerCase() : "", rest = (cmd ? cmd[2] || "" : text).replace(/\s+/g, " ").trim().slice(0, 120), low = rest.toLowerCase();
   if (c === "stop" && rest) { // just one token or wallet
     const t = find(rest), rows = await mine(), off = rows.filter((r) => r.key === low || t.some((p) => r.key === p.token || (readPriceKey(r.key) || {}).token === p.token));
     for (const r of off) await drop(r.kind, r.key);
@@ -192,6 +200,7 @@ export async function answer(update, { db, pools, own = {}, now }) {
   if (c === "stop") { await forget(db, chat); return [send(say("Done. Everything you followed is deleted, and I won't message you again. Send /start if you change your mind."))]; }
   if (c === "list") return [send(listCard(await mine(), pools))];
   if (c === "help") return [send(HELP())];
+  if (/^\/(privacy|developer_info)\b/i.test(text)) return [send(PRIVACY())];
   if (c === "start") { // from a button on the site: t_0x… follows a token, w_0x… a wallet, p_0x…_0-5 waits for a price (- is the dot)
     const m = /^([twp])_(0x[0-9a-f]{40})(?:_(\d+(?:-\d+)?))?$/.exec(low);
     if (m && m[1] === "w") return [send(await followWallet(m[2]))];

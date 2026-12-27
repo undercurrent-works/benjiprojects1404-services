@@ -12,9 +12,12 @@ export function fakeNet(world) {
     const u = String(url);
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
     if (u.startsWith("https://reefdex.fyi/api/v1/pairs")) return json({ pairs: pools });
+    if (u.startsWith("https://api.telegram.org/file/")) return new Response(new Uint8Array([0xff, 0xd8, 0xff]));
+    if (u.endsWith("/setMyProfilePhoto")) { posts.push({ to: "bot", method: "setMyProfilePhoto", body: Object.fromEntries(init.body) }); return json({ ok: true, result: true }); }
     if (u.startsWith("https://api.telegram.org/")) {
       const method = u.split("/").pop(), body = JSON.parse(init.body), status = (world.telegram && world.telegram(method, body)) || 200;
-      posts.push({ to: method === "sendMessage" ? "tg" : "bot", method, body, status }); return json({ ok: status === 200 }, status);
+      posts.push({ to: method === "sendMessage" ? "tg" : "bot", method, body, status });
+      return json({ ok: status === 200, result: method === "getChat" && world.picture ? { photo: { big_file_id: "B" } } : method === "getFile" ? { file_path: "photos/file_1.jpg" } : true }, status);
     }
     if (u.startsWith("https://discord.com/")) { posts.push({ to: "dc", body: JSON.parse(init.body) }); return new Response("{}"); }
     if (!init.body) throw new Error("unexpected fetch " + u);

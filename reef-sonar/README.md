@@ -36,6 +36,7 @@ only: in a group the bot says nothing.
 
 - **What's kept:** the chat's number, what it follows and since when, in the D1 table `follows`. No name, no username, no
   messages. Blocking the bot deletes it too. The status page shows how many people and wallets there are, never which.
+  `/privacy` says all this in the chat.
 - **Messages:** one a minute at most for each person, with everything that happened in it. A token's price moves count from
   the last message about it, and there are at least 10 minutes between two (a move of 20%+ in a pool over 10,000 BDAG goes
   out at once). BDAG coming and going in a wallet is added up for 5 minutes. Changes under 1 BDAG are left out.
@@ -49,6 +50,10 @@ only: in a group the bot says nothing.
 Nothing to set up: on the first run after a deploy the Worker tells Telegram to deliver messages to
 `https://data.reefdex.fyi/telegram`, with a random secret it makes itself and keeps in D1. Requests without that secret
 get a 404. To change the bot's menu or description, edit `PROFILE` in `src/personal.js` and raise `HOOK_V` in `src/index.js`.
+The bot also takes the channel's picture then, so change the picture in the channel first.
+
+Keep it a plain chat bot, with ordinary links. Telegram only allows TON in Mini Apps and the bots behind them
+([rules](https://core.telegram.org/bots/blockchain-guidelines)), so a `web_app` button here would break them.
 
 ## Trade history (for the Reef Terminal)
 
