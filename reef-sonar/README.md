@@ -18,6 +18,38 @@ Each pool alarm fires at most once an hour per pool. The thresholds are in `src/
 
 **Read-only.** No wallet, no keys, nothing signed or sent on-chain. It reads public nodes and Reef's public API.
 
+## Personal alerts (a private chat with the bot)
+
+Anyone can open [@reefsonar_bot](https://t.me/reefsonar_bot) and follow:
+
+| What | How | They hear about |
+|---|---|---|
+| A token with a pool on Reef | its name or address, or a button on Reef | price moves of 5% or more, big trades (or every trade), liquidity added or pulled, locks, OTC offers |
+| Any wallet | its address, or a button on Reef | its trades on Reef, BDAG and tokens in and out, its Handshake offers and limit orders filled, a private offer waiting, a lock opening within 24 hours |
+| A price | `REEF 200` | once, when the price is reached |
+
+A link can do it in one tap: `https://t.me/reefsonar_bot?start=t_<token>` follows a token, `w_<wallet>` a wallet and
+`p_<token>_<price>` waits for a price (with `-` for the decimal point: `p_0x…_0-0005`). Reef's own buttons use these.
+
+`/list` shows what they follow, `/stop REEF` stops one thing, `/stop` stops everything and deletes it. In private chats
+only: in a group the bot says nothing.
+
+- **What's kept:** the chat's number, what it follows and since when, in the D1 table `follows`. No name, no username, no
+  messages. Blocking the bot deletes it too. The status page shows how many people and wallets there are, never which.
+- **Messages:** one a minute at most for each person, with everything that happened in it. A token's price moves count from
+  the last message about it, and there are at least 10 minutes between two (a move of 20%+ in a pool over 10,000 BDAG goes
+  out at once). BDAG coming and going in a wallet is added up for 5 minutes. Changes under 1 BDAG are left out.
+- **Limits:** 10 tokens, 5 wallets and 10 prices for each chat, and 300 different wallets in all (balances are read for
+  about 100 a minute).
+- **Safety:** a message that looks like a private key or a recovery phrase is deleted at once and never kept. Token names
+  lose the characters that would make them links (`claim-now.com` becomes `claim-now com`), here and in the channel.
+- **Free plan:** a run can make 50 outside requests. Messages that don't fit wait in the table `outbox` for the next
+  minute, an hour at most. With several hundred people following the same token, the last ones hear a few minutes later.
+
+Nothing to set up: on the first run after a deploy the Worker tells Telegram to deliver messages to
+`https://data.reefdex.fyi/telegram`, with a random secret it makes itself and keeps in D1. Requests without that secret
+get a 404. To change the bot's menu or description, edit `PROFILE` in `src/personal.js` and raise `HOOK_V` in `src/index.js`.
+
 ## Trade history (for the Reef Terminal)
 
 Every Reef swap is also stored, with the pool's price right after it (from the pair's Sync event), the trader (the
@@ -59,5 +91,5 @@ as a secret and never committed or posted publicly. Deleting the webhook in Disc
 
 ## Tests
 
-`npm test`: the alarm rules, message formatting, ABI decoding (including a real Kitchen launch log) and a full run
-against a fake chain, Telegram and Discord.
+`npm test`: the alarm rules, message formatting, ABI decoding (including a real Kitchen launch log), a full run against a
+fake chain, Telegram and Discord (`test/net.js`), and personal alerts: the chat, and one minute after another.

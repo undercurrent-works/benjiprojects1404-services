@@ -23,6 +23,13 @@ export const LINKS = {
   kitchen: "https://cookedmeme.fyi/",
 };
 export const txLink = (h) => `${LINKS.explorer}/tx/${h}`;
+export const BOT = "https://t.me/reefsonar_bot"; // private chat: personal alerts (personal.js)
+
+// Anyone can name a token anything, and Telegram turns "scam.com" or "@someone" inside a message into a link by itself.
+// So a name loses the characters that make links, and the invisible ones that make one name look like another.
+export function plain(s, n = 40) {
+  return String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, "").replace(/[.:/\\@\u2024\u3002\uff0e\uff61]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n).trim() || "?";
+}
 
 // 1234567.8 -> "1.23M", 0.000748 -> "0.000748"
 export function fmt(n) {
@@ -38,12 +45,16 @@ export function fmt(n) {
 }
 export const pct = (x) => (x * 100 >= 10 ? Math.round(x * 100) : +(x * 100).toFixed(1)) + "%";
 
+const sym = (p) => plain(p.symbol, 20);
+// What an alert is about, for the people who follow that token.
+const about = (p) => ({ token: p.token, symbol: sym(p) });
+
 // ---------- pool funded (an empty pool gets its first liquidity) ----------
 export function poolFunded(pool, prev, now) {
   if (!prev || prev.bdag >= 1 || !(now.bdag >= RULES.FUNDED_MIN_BDAG)) return null;
   const lp = pool.lpLockedOrBurnedPct;
-  return { kind: "pool", emoji: "💧", title: `POOL FUNDED: ${pool.symbol} / BDAG`,
-    lines: [`${fmt(now.bdag)} BDAG and ${fmt(now.token)} ${pool.symbol} added. Starting price ${fmt(now.price)} BDAG.`,
+  return { about: about(pool), kind: "pool", emoji: "💧", title: `POOL FUNDED: ${sym(pool)} / BDAG`,
+    lines: [`${fmt(now.bdag)} BDAG and ${fmt(now.token)} ${sym(pool)} added. Starting price ${fmt(now.price)} BDAG.`,
       lp === null || lp === undefined ? "LP lock: see the safety report." : `LP locked or burned: ${fmt(lp)}% so far.`],
     link: { label: "Safety report", url: LINKS.token(pool.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(pool.token) } };
 }
@@ -70,14 +81,14 @@ export function poolAlarm(pool, prev, now, cool, t) {
   const bdagFall = 1 - now.bdag / prev.bdag, tokFall = prev.token > 0 ? 1 - now.token / prev.token : 0;
   if (bdagFall >= RULES.LIQ_DROP && tokFall >= RULES.LIQ_DROP && cooled("liq")) {
     cool[k("liq")] = t;
-    return { kind: "rug", emoji: "🚨", title: `Liquidity pulled: ${pool.symbol}/BDAG`,
+    return { about: about(pool), kind: "rug", emoji: "🚨", title: `Liquidity pulled: ${sym(pool)}/BDAG`,
       lines: [`${pct(bdagFall)} of the pool removed in about a minute.`, `Pool now ${fmt(now.bdag * 2)} BDAG (was ${fmt(prev.bdag * 2)}).`],
       link: { label: "Pool on Reef", url: LINKS.token(pool.token) } };
   }
   const priceFall = prev.price > 0 ? 1 - now.price / prev.price : 0;
   if (priceFall >= RULES.PRICE_DROP && cooled("price")) {
     cool[k("price")] = t;
-    return { kind: "rug", emoji: "📉", title: `Price crash: ${pool.symbol} down ${pct(priceFall)}`,
+    return { about: about(pool), kind: "rug", emoji: "📉", title: `Price crash: ${sym(pool)} down ${pct(priceFall)}`,
       lines: [`${fmt(prev.price)} → ${fmt(now.price)} BDAG in about a minute.`, `Pool ${fmt(now.bdag * 2)} BDAG.`],
       link: { label: "Pool on Reef", url: LINKS.token(pool.token) } };
   }
@@ -92,29 +103,29 @@ export function bigSwap(pool, s, poolBdag, tx) {
   const share = poolBdag > 0 ? bdag / poolBdag : 0;
   const big = bdag >= RULES.BIG_SWAP_BDAG || (bdag >= RULES.BIG_SWAP_MIN_BDAG && share >= RULES.BIG_SWAP_PCT);
   if (!big) return null;
-  return { kind: "swap", emoji: "🐋", title: `Big ${buy ? "buy" : "sell"}: ${fmt(tok)} ${pool.symbol}`,
-    lines: [buy ? `${fmt(bdag)} BDAG in → ${fmt(tok)} ${pool.symbol} out` : `${fmt(tok)} ${pool.symbol} in → ${fmt(bdag)} BDAG out`,
+  return { about: about(pool), kind: "swap", emoji: "🐋", title: `Big ${buy ? "buy" : "sell"}: ${fmt(tok)} ${sym(pool)}`,
+    lines: [buy ? `${fmt(bdag)} BDAG in → ${fmt(tok)} ${sym(pool)} out` : `${fmt(tok)} ${sym(pool)} in → ${fmt(bdag)} BDAG out`,
       share > 0 ? `${pct(share)} of the pool's BDAG side.` : ""].filter(Boolean),
     link: { label: "Transaction", url: txLink(tx) } };
 }
 
 // ---------- launches, pools, offers, locks (from decoded logs) ----------
-export const kitchenLaunch = (e, tx) => ({ kind: "launch", emoji: "🍳", title: `New Kitchen launch: ${e.name} (${e.symbol})`,
+export const kitchenLaunch = (e, tx) => ({ kind: "launch", emoji: "🍳", title: `New Kitchen launch: ${plain(e.name)} (${plain(e.symbol, 20)})`,
   lines: [`Supply ${fmt(e.supply)}. Pool seeded with ${fmt(e.poolBDAG)} BDAG.`, `Creator ${short(e.creator)}.`],
   link: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra: { label: "Transaction", url: txLink(tx) } });
 
-export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `NEW POOL: ${e.symbol} / BDAG`,
+export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `NEW POOL: ${e.symbol.split("/").map((x) => plain(x, 20)).join("/")} / BDAG`,
   lines: [`Token ${short(e.token)}. The pool starts empty: Reef Sonar posts again when liquidity is added.`],
   link: { label: "Safety report", url: LINKS.token(e.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra2: { label: "Explorer", url: txLink(tx) } });
 
 // o: { id, makerGivesNative, bdag, tok, symbol, private }
 export const offerCreated = (o) => ({ kind: "offer", emoji: "🤝", title: `New Handshake offer #${o.id}`,
-  lines: [o.makerGivesNative ? `Selling ${fmt(o.bdag)} BDAG for ${fmt(o.tok)} ${o.symbol}` : `Selling ${fmt(o.tok)} ${o.symbol} for ${fmt(o.bdag)} BDAG`,
+  lines: [o.makerGivesNative ? `Selling ${fmt(o.bdag)} BDAG for ${fmt(o.tok)} ${plain(o.symbol, 20)}` : `Selling ${fmt(o.tok)} ${plain(o.symbol, 20)} for ${fmt(o.bdag)} BDAG`,
     o.private ? "Private: only one wallet can fill it." : ""].filter(Boolean),
   link: { label: "Open the offer", url: LINKS.offer(o.id) } });
 
 export const offerFilled = (o, tx) => ({ kind: "offer", emoji: "✅", title: `Handshake offer #${o.id} filled`,
-  lines: [o.symbol ? `${fmt(o.bdag)} BDAG ⇄ ${fmt(o.tok)} ${o.symbol}` : ""].filter(Boolean),
+  lines: [o.symbol ? `${fmt(o.bdag)} BDAG ⇄ ${fmt(o.tok)} ${plain(o.symbol, 20)}` : ""].filter(Boolean),
   link: { label: "Transaction", url: txLink(tx) } });
 
 // l: { id, label, pctOfLp, amount, unlockTime }
@@ -151,7 +162,12 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const linksOf = (a) => [a.link, a.extra, a.extra2].filter(Boolean);
 const btnIcon = (l) => (l.url.startsWith(LINKS.explorer) ? "🔍 " : /Safety/.test(l.label) ? "🛡️ " : "⚡ ");
 // Inline buttons under the message: tidy, tappable, and they travel with a forward
-export const telegramButtons = (a) => { const ls = linksOf(a); return ls.length ? { inline_keyboard: [ls.map((l) => ({ text: btnIcon(l) + l.label, url: l.url }))] } : null; };
+// A second row opens the bot's private chat, already set up to follow this token.
+export const telegramButtons = (a) => {
+  const ls = linksOf(a), rows = ls.length ? [ls.map((l) => ({ text: btnIcon(l) + l.label, url: l.url }))] : [];
+  if (a.about) rows.push([{ text: `🔔 My own alerts for ${a.about.symbol}`, url: `${BOT}?start=t_${a.about.token}` }]);
+  return rows.length ? { inline_keyboard: rows } : null;
+};
 export function telegramText(a, withButtons) {
   const links = withButtons ? "" : linksOf(a).map((l) => `<a href="${esc(l.url)}">${esc(l.label)}</a>`).join(" · ");
   return [`${a.emoji} <b>${esc(a.title)}</b>`, ...a.lines.map(esc), links].filter(Boolean).join("\n");

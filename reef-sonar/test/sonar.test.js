@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as A from "../src/alerts.js";
 import { run, str } from "../src/index.js";
 import { d1 } from "./d1.js";
+import { W, AW, PAIR, KITCHEN, fakeNet } from "./net.js";
 
 const POOL = { pair: "0xpair", token: "0xtok", symbol: "SHARK", decimals: 18 };
 
@@ -92,49 +93,17 @@ test("ABI string decoding", () => {
 });
 
 // ---------- one full run against a fake chain ----------
-const W = (n) => BigInt(n).toString(16).padStart(64, "0"), AW = (a) => a.toLowerCase().slice(2).padStart(64, "0");
-const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba", PAIR = "0x00000000000000000000000000000000000000aa", TOKEN = "0x00000000000000000000000000000000000000bb";
-const KITCHEN = "0xf30f5e4f46acae803815b82cfec5cd8fc77ef394";
-function fakeDb() { return d1(); }
-function fakeNet(world) {
-  const posts = [];
-  globalThis.fetch = async (url, init = {}) => {
-    const u = String(url);
-    const json = (o) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json" } });
-    if (u.startsWith("https://reefdex.fyi/api/v1/pairs")) return json({ pairs: [{ pair: PAIR, token: TOKEN, symbol: "SHARK", decimals: 18 }] });
-    if (u.startsWith("https://api.telegram.org/")) { posts.push({ to: "tg", body: JSON.parse(init.body) }); return json({ ok: true }); }
-    if (u.startsWith("https://discord.com/")) { posts.push({ to: "dc", body: JSON.parse(init.body) }); return new Response("{}"); }
-    if (!init.body) throw new Error("unexpected fetch " + u);
-    const body = JSON.parse(init.body);
-    const one = (c) => {
-      if (c.method === "eth_blockNumber") return "0x" + world.height.toString(16);
-      if (c.method === "eth_getLogs") return c.params[0].topics ? world.swaps : world.events;
-      if (c.method === "eth_getBlockByNumber") return { timestamp: "0x" + (1_000_000 + parseInt(c.params[0], 16)).toString(16) };
-      if (c.method === "eth_getTransactionByHash") return { from: "0x" + "9".repeat(40) };
-      if (c.method === "eth_getBalance") return c.params[0] === WBDAG ? "0x" + W(10n ** 24n) : "0x0"; // WBDAG backed, Router empty
-      const { to, data } = c.params[0];
-      if (data.startsWith("0x70a08231")) return data.slice(34) === "bd6fba41ab84292163a599510a12d6bf8b7ccc76" ? "0x" + W(0) // Router holds no WBDAG
-        : "0x" + W(10n ** 30n);                                                                  // pools hold plenty
-      if (data === "0x0dfe1681") return "0x" + AW(WBDAG);                                   // token0
-      if (data === "0x0902f1ac") return "0x" + W(world.rB) + W(world.rT) + W(0);           // getReserves
-      if (data.startsWith("0x75b99371")) return "0x" + W(32) + W(0);                       // locksForToken: none
-      if (data === "0x18160ddd") return "0x" + W(10n ** 24n);
-      return null;
-    };
-    return json(Array.isArray(body) ? body.map((c) => ({ jsonrpc: "2.0", id: c.id, result: one(c) })) : { jsonrpc: "2.0", id: 1, result: one(body) });
-  };
-  return posts;
-}
-
 test("full run: hello on first run, then a Kitchen launch, a big buy and liquidity pulled", async () => {
-  const env = { DB: fakeDb(), TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@reefsonar", DISCORD_WEBHOOKS: "https://discord.com/api/webhooks/123/abc" };
+  const env = { DB: d1(), TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@reefsonar", DISCORD_WEBHOOKS: "https://discord.com/api/webhooks/123/abc" };
   const e18 = 10n ** 18n;
   const world = { height: 1000, rB: 100_000n * e18, rT: 1_000_000_000n * e18, events: [], swaps: [] };
   let posts = fakeNet(world);
   let r = await run(env, 10_000);
   assert.deepEqual(r.errors, []);
-  assert.equal(posts.length, 2, "hello to Telegram and Discord");
-  assert.match(posts[0].body.text, /Reef Sonar is now posting here/);
+  const said = posts.filter((p) => p.to !== "bot");
+  assert.equal(said.length, 2, "hello to Telegram and Discord");
+  assert.match(said[0].body.text, /Reef Sonar is now posting here/);
+  assert.deepEqual(posts.filter((p) => p.to === "bot").map((p) => p.method), ["setWebhook", "setMyCommands", "setMyDescription", "setMyShortDescription"]);
 
   // next minute: a Kitchen launch, a 20k BDAG buy, and the pool drained
   const s = (x) => W(x.length) + Buffer.from(x).toString("hex").padEnd(64, "0");
