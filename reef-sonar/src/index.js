@@ -3,15 +3,17 @@ import * as C from "./checks.js";
 // Every minute it reads the chain and posts: rug signals on Reef pools (price crash, liquidity pulled), new Reef pools
 // and Kitchen launches, big swaps, Handshake offers made and filled, Reef Lock locks, unlock warnings and withdrawals,
 // and chain stalls. Read-only: no keys, nothing signed or sent on-chain. State is one row in D1.
+// People can also get their own alerts in a private chat with the bot: see personal.js.
 //
 // Secrets (npx wrangler secret put …):
-//   TELEGRAM_BOT_TOKEN  from @BotFather
+//   TELEGRAM_BOT_TOKEN  from @BotFather (the same bot posts to the channel and answers in private chats)
 //   TELEGRAM_CHAT_ID    the channel, e.g. @reefsonar (the bot must be an admin of it)
 //   DISCORD_WEBHOOKS    one or more Discord webhook URLs, comma-separated (each server's admin makes one)
 import * as A from "./alerts.js";
 import * as H from "./history.js";
+import * as P from "./personal.js";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -35,6 +37,10 @@ const SEL = { getOffer: "0x4579268a", getLock: "0xd68f4dd1", locksForToken: "0x7
 const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5 s a block)
 const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
 const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
+const MAX_CALLS = 46;         // Cloudflare's free plan allows 50 outside requests a run; messages over that wait a minute
+const HOOK = "https://data.reefdex.fyi/telegram", HOOK_V = 1; // where Telegram delivers messages to the bot; raise V to send its settings again
+// Reef's own contracts, for "went to Handshake" instead of an address, and so nobody follows one by mistake
+const NAMES = { [ROUTER]: "Reef", [FACTORY]: "Reef", [WBDAG]: "wrapped BDAG", [HANDSHAKE]: "Handshake", [LOCK]: "Reef Lock", [KITCHENS[0]]: "the Kitchen", [KITCHENS[1]]: "the Kitchen" };
 const BF_SPAN = 5000, BF_CHUNKS = 8; // backfill: 40,000 old blocks a minute, newest first, down to Reef's first block
 
 // ---------- ABI words (no library: every value here is a fixed-size word or a simple string) ----------
@@ -52,30 +58,39 @@ const word = (n) => BigInt(n).toString(16).padStart(64, "0");
 const addrWord = (a) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
 
 // ---------- RPC: the freshest public node first ----------
+let used = 0; // outside requests made in this run
+const net = (url, init) => { used++; return fetch(url, init); };
 async function post(url, body, ms = 10000) {
-  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  const r = await net(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
   return r.json();
 }
 async function heights() {
   return Promise.all(RPCS.map(async (url) => { try { const j = await post(url, { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }, 4000); return { url, h: j.result ? Number(BigInt(j.result)) : null }; } catch { return { url, h: null }; } }));
 }
 let nodes = RPCS;
+const small = new Set(); // nodes that only take small batches: learned from their own answer
 async function rpc(calls, ms = 10000) {
   if (!calls.length) return [];
   let last;
   for (const url of nodes) {
     try {
       const out = [];
-      for (let i = 0; i < calls.length; i += 80) {
-        const j = await post(url, calls.slice(i, i + 80).map((c, id) => ({ jsonrpc: "2.0", id, ...c })), ms);
-        if (!Array.isArray(j)) throw new Error("bad batch reply");
-        const res = []; for (const x of j) res[x.id] = x.error ? null : x.result; out.push(...res);
+      for (let i = 0; i < calls.length;) {
+        const part = calls.slice(i, i + (small.has(url) ? 20 : 50));
+        const j = await post(url, part.map((c, id) => ({ jsonrpc: "2.0", id, ...c })), ms);
+        if (!Array.isArray(j)) {
+          if (part.length > 20 && /batch/i.test((j && j.error && j.error.message) || "")) { small.add(url); continue; }
+          throw new Error("bad batch reply");
+        }
+        const res = Array(part.length).fill(null); for (const x of j) res[x.id] = x.error ? null : x.result; out.push(...res);
+        i += part.length;
       }
       return out;
     } catch (e) { last = e; }
   }
   throw new Error("no 1404 node answered: " + (last && last.message));
 }
+const tg = (token, method, body) => net(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
 const call = (to, data) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
 const logs = (filter) => ({ method: "eth_getLogs", params: [filter] });
 
@@ -120,12 +135,15 @@ async function chainPairs() {
 
 // ---------- the minute ----------
 export async function run(env, now = Math.floor(Date.now() / 1000)) {
+  used = 0;
   const st = await load(env);
   st.health = st.health || {}; st.pools = st.pools || {}; st.cool = st.cool || {}; st.locks = st.locks || {}; st.tokens = st.tokens || {};
   // Pool warnings for the Terminal: the highest BDAG side seen for each pool, and rug alarms raised. Seeded with
   // MBSTAC's pool, drained on 9 Dec 2026 before this tracking existed (Reef Sonar posted "Price crash: MBSTAC").
   st.peaks = st.peaks || {}; st.rugs = st.rugs || { "0x9510b3507ef693e5abda2a3a9482987f6cb50366": { at: 1796858732, what: "price crash" } };
+  st.told = st.told || {}; // token: [price, when] in the last message about its price, for personal alerts
   const out = [], errors = [];
+  let trades = [], span = null, people = []; // this minute's swaps, the blocks they came from, and the personal messages
   const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(name + ": " + (e && e.message || e)); } };
 
   // 1. chain health and the freshest nodes
@@ -142,7 +160,7 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       // being upgraded), read the pool list straight from the factory. Never replace a good list with an empty one.
       let list = [];
       try {
-        const r = await fetch(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+        const r = await net(API + "/pairs", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
         if (r.ok) list = (await r.json()).pairs || [];
       } catch (_) {}
       if (!list.length) {
@@ -197,9 +215,10 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       out.push(...await eventsToAlerts(found, byPair, before, st, now));
       if (!st.bf) st.bf = { to: st.lastBlock, done: false }; // history before this point comes from the backfill
       await H.ensureSchema(env.DB);
-      await H.store(env.DB, await H.stamp(H.decodeSwaps(found, byPair), rpc));
+      trades = await H.stamp(H.decodeSwaps(found, byPair), rpc);
+      await H.store(env.DB, trades);
       await H.storePools(env.DB, found.filter((l) => l.topics[0] === T.PairCreated && (l.address || "").toLowerCase() === FACTORY), rpc);
-      st.lastBlock = top;
+      st.lastBlock = top; span = [from, top];
     });
 
     // 5. history: walk old blocks backwards to Reef's first block (a few hours after the first deploy, then done)
@@ -257,28 +276,37 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       if (!res.ok) errors.push("live checks: " + res.fails.join("; "));
     });
 
-    // 7. Reef Lock: refresh the list hourly, then warn a day before each unlock
+    // 9. Reef Lock: refresh the list hourly, then warn a day before each unlock
     await step("locks", async () => {
       if (now - (st.locksAt || 0) >= 3600) { await refreshLocks(st, pairs, now); st.locksAt = now; }
       for (const [id, l] of Object.entries(st.locks)) {
         if (l.unlockTime <= now) { delete st.locks[id]; continue; }
-        if (!l.warned && l.unlockTime - now <= A.RULES.UNLOCK_WARN_S) { l.warned = true; out.push(A.unlockSoon({ id, ...l }, now)); }
+        if (!l.warned && l.unlockTime - now <= A.RULES.UNLOCK_WARN_S) { l.warned = true; out.push({ ...A.unlockSoon({ id, ...l }, now), ...lockAbout(l, byPair), soon: true }); }
       }
     });
+
+    // 10. personal alerts: what happened this minute, for the people who follow it in a private chat with the bot
+    await step("personal", async () => { if (env.TELEGRAM_BOT_TOKEN) people = await P.minute(env.DB, rpc, { st, alerts: out, trades, span, before, pairs, byPair, names: NAMES, wbdag: WBDAG, now, errors }); });
   }
 
-  // 6. post (and say hello to any new destination)
+  // 11. post (and say hello to any new destination)
   const dests = destinations(env), sig = dests.map((d) => d.key).join("|");
   if (sig && sig !== st.dests) {
     out.unshift({ kind: "chain", emoji: "🔊", title: "Reef Sonar is now posting here", lines: ["Alerts for BlockDAG chain 1404: rug signals on Reef pools, new pools and Kitchen launches, big swaps, Handshake offers, Reef Lock and chain health.", "Read-only: Reef Sonar never asks you to sign anything."] });
     st.dests = sig;
   }
   const posted = await deliver(dests, out.slice(0, MAX_PER_RUN), errors);
+  await step("telegram setup", () => setUpBot(env, st));
+  await step("personal messages", () => sendPersonal(env, st, people, now));
   st.lastRun = { at: now, alerts: out.length, posted, errors };
   await save(env, st);
   return st.lastRun;
 }
 
+const NOBODY = /^0x0{40}$/;
+// Which token an alert is about, when that token has a pool on Reef: people can follow it.
+const aboutToken = (token, byPair) => { const p = token && Object.values(byPair).find((x) => x.token === token); return p ? { about: { token, symbol: A.plain(p.symbol, 20) } } : {}; };
+const lockAbout = (l, byPair) => ({ ...aboutToken(l.token, byPair), owner: l.owner }); // the pool's token (LP), or the locked token itself
 async function eventsToAlerts(found, byPair, before, st, now) {
   const out = [], served = new Set();
   const meta = async (token) => {
@@ -291,8 +319,8 @@ async function eventsToAlerts(found, byPair, before, st, now) {
   };
   const lockLabel = async (token, amount) => {
     const p = byPair[token.toLowerCase()];
-    if (p) { const [ts] = await rpc([call(p.pair, SEL.totalSupply)]); const sup = ts ? big(words(ts)[0]) : 0n; return { label: `${p.symbol}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18) }; }
-    const m = await meta(token); return { label: m.symbol, pctOfLp: null, amount: units(amount, m.decimals) };
+    if (p) { const [ts] = await rpc([call(p.pair, SEL.totalSupply)]); const sup = ts ? big(words(ts)[0]) : 0n; return { token: p.token, label: `${A.plain(p.symbol, 20)}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18) }; }
+    const m = await meta(token); return { token: token.toLowerCase(), label: A.plain(m.symbol, 20), pctOfLp: null, amount: units(amount, m.decimals) };
   };
   for (const l of found) {
     const t0 = l.topics[0], at = (l.address || "").toLowerCase(), w = words(l.data), tx = l.transactionHash;
@@ -314,23 +342,25 @@ async function eventsToAlerts(found, byPair, before, st, now) {
         if (a) out.push(a);
       } else if (t0 === T.OfferCreated && at === HANDSHAKE) {
         const id = Number(big(l.topics[1].slice(2))), taker = addr(l.topics[3].slice(2)), token = addr(w[0]), m = await meta(token);
-        out.push(A.offerCreated({ id, makerGivesNative: big(w[3]) === 1n, bdag: units(big(w[1]), 18), tok: units(big(w[2]), m.decimals), symbol: m.symbol, private: !/^0x0{40}$/.test(taker) }));
+        const o = { id, makerGivesNative: big(w[3]) === 1n, bdag: units(big(w[1]), 18), tok: units(big(w[2]), m.decimals), symbol: m.symbol, private: !NOBODY.test(taker), maker: addr(l.topics[2].slice(2)), taker: NOBODY.test(taker) ? null : taker };
+        out.push({ ...A.offerCreated(o), ...aboutToken(token, byPair), offer: o, tx });
       } else if (t0 === T.OfferFilled && at === HANDSHAKE) {
         const id = Number(big(l.topics[1].slice(2)));
-        const [o] = await rpc([call(HANDSHAKE, SEL.getOffer + word(id))]); const ow = words(o);
+        const [g] = await rpc([call(HANDSHAKE, SEL.getOffer + word(id))]); const ow = words(g);
         const m = ow.length >= 6 ? await meta(addr(ow[2])) : null;
-        out.push(A.offerFilled({ id, bdag: m ? units(big(ow[3]), 18) : 0, tok: m ? units(big(ow[4]), m.decimals) : 0, symbol: m && m.symbol }, tx));
+        const o = { id, bdag: m ? units(big(ow[3]), 18) : 0, tok: m ? units(big(ow[4]), m.decimals) : 0, symbol: m && m.symbol, ...(m ? { maker: addr(ow[0]), taker: addr(l.topics[2].slice(2)), makerGivesNative: big(ow[5]) === 1n } : {}) };
+        out.push({ ...A.offerFilled(o, tx), ...(m ? { ...aboutToken(addr(ow[2]), byPair), offer: o, filled: true, tx } : {}) });
       } else if (t0 === T.Locked && at === LOCK) {
         const id = Number(big(l.topics[1].slice(2))), token = addr(l.topics[2].slice(2)), amount = big(w[0]), unlockTime = Number(big(w[1]));
-        const lab = await lockLabel(token, amount);
+        const lab = { ...await lockLabel(token, amount), owner: addr(l.topics[3].slice(2)) };
         st.locks[id] = { ...lab, unlockTime, warned: unlockTime - now <= A.RULES.UNLOCK_WARN_S };
-        out.push(A.lockCreated({ id, ...lab, unlockTime }, tx));
+        out.push({ ...A.lockCreated({ id, ...lab, unlockTime }, tx), ...lockAbout(lab, byPair) });
       } else if (t0 === T.Withdrawn && at === LOCK) {
         const id = Number(big(l.topics[1].slice(2)));
         const [g] = await rpc([call(LOCK, SEL.getLock + word(id))]); const gw = words(g);
         const lab = gw.length >= 3 ? await lockLabel(addr(gw[0]), big(gw[2])) : { label: "lock #" + id, pctOfLp: null, amount: units(big(w[0]), 18) };
         delete st.locks[id];
-        out.push(A.lockWithdrawn({ id, ...lab }, tx));
+        out.push({ ...A.lockWithdrawn({ id, ...lab }, tx), ...lockAbout(lab, byPair) });
       }
     } catch (e) { /* one odd log never stops the rest */ }
   }
@@ -349,7 +379,7 @@ async function refreshLocks(st, pairs, now) {
     const amount = big(w[2]), unlockTime = Number(big(w[4])), withdrawn = big(w[5]) === 1n;
     if (withdrawn || unlockTime <= now) return;
     const sup = supply[p.pair];
-    fresh[id] = { label: `${p.symbol}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18), unlockTime,
+    fresh[id] = { token: p.token, owner: addr(w[1]), label: `${A.plain(p.symbol, 20)}/BDAG LP`, pctOfLp: sup > 0n ? Number((amount * 100000n) / sup) / 100000 : null, amount: units(amount, 18), unlockTime,
       warned: st.locks[id] ? !!st.locks[id].warned : unlockTime - now <= A.RULES.UNLOCK_WARN_S && !!st.locksAt };
   });
   st.locks = fresh;
@@ -373,13 +403,12 @@ async function deliver(dests, alerts, errors) {
         const texts = alerts.map((a) => A.telegramText(a, few));
         const msgs = few ? texts.map((text, i) => ({ text, markup: A.telegramButtons(alerts[i]) })) : [texts.join("\n\n")].flatMap((t) => t.match(/[\s\S]{1,3900}(\n\n|$)/g) || [t]).map((text) => ({ text }));
         for (const { text, markup } of msgs) {
-          const r = await fetch(`https://api.telegram.org/bot${d.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ chat_id: d.chat, text, parse_mode: "HTML", disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }) });
+          const r = await tg(d.token, "sendMessage", { chat_id: d.chat, text, parse_mode: "HTML", disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) });
           if (!r.ok) throw new Error("Telegram " + r.status + " " + (await r.text()).slice(0, 120));
         }
       } else {
         for (let i = 0; i < alerts.length; i += 10) {
-          const r = await fetch(d.url + "?wait=true", { method: "POST", headers: { "content-type": "application/json" },
+          const r = await net(d.url + "?wait=true", { method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ username: "Reef Sonar", embeds: alerts.slice(i, i + 10).map(A.discordEmbed), allowed_mentions: { parse: [] } }) });
           if (!r.ok) throw new Error("Discord " + r.status);
         }
@@ -388,6 +417,57 @@ async function deliver(dests, alerts, errors) {
     } catch (e) { errors.push(d.type + ": " + e.message); } // never put a webhook URL or bot token in the error
   }
   return posted;
+}
+
+// ---------- personal alerts: the bot's private chats (who follows what, and the words, are in personal.js) ----------
+// Tells Telegram where to deliver what people send the bot, with a secret only Telegram and this Worker know. Done once.
+async function setUpBot(env, st) {
+  if (!env.TELEGRAM_BOT_TOKEN || st.hook === HOOK_V) return;
+  let kept = await loadKey(env, "hook");
+  if (!kept) { kept = { secret: [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, "0")).join("") }; await saveKey(env, "hook", kept); }
+  const r = await tg(env.TELEGRAM_BOT_TOKEN, "setWebhook", { url: HOOK, secret_token: kept.secret, allowed_updates: ["message", "callback_query", "my_chat_member"], max_connections: 10 });
+  if (!r.ok) throw new Error("setWebhook " + r.status);
+  st.hook = HOOK_V;
+  for (const [method, body] of P.PROFILE) await tg(env.TELEGRAM_BOT_TOKEN, method, body).catch(() => {}); // the menu and the bot's own description
+}
+
+// What people send the bot: one Telegram update a request.
+async function telegram(req, env) {
+  const hook = await loadKey(env, "hook").catch(() => null);
+  if (!env.TELEGRAM_BOT_TOKEN || !hook || req.headers.get("x-telegram-bot-api-secret-token") !== hook.secret) return new Response("Not found", { status: 404 });
+  let update = {};
+  try {
+    update = await req.json();
+    const pools = ((await loadKey(env, "terminal")) || {}).pools || [];
+    for (const { method, ...body } of await P.answer(update, { db: env.DB, pools, own: NAMES, now: Math.floor(Date.now() / 1000) })) await tg(env.TELEGRAM_BOT_TOKEN, method, body);
+  } catch (e) {
+    console.log("telegram", e && e.message);
+    const m = update.message; // say so, rather than leave them waiting
+    if (m && m.chat && m.chat.type === "private") await tg(env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: m.chat.id, text: "Something went wrong on my side. Please try again in a minute." }).catch(() => {});
+  }
+  return new Response("ok"); // always: anything else makes Telegram send the same update again
+}
+
+// Sends the minute's personal messages. What doesn't fit in this run's outside requests waits in the outbox, an hour at most.
+async function sendPersonal(env, st, msgs, now) {
+  if (!msgs.length && !st.queued) return;
+  const db = env.DB, room = Math.max(0, MAX_CALLS - used), later = [], sent = [], gone = new Set();
+  const old = st.queued && room ? (await db.prepare("SELECT id, chat, body FROM outbox WHERE at > ?1 ORDER BY id LIMIT ?2").bind(now - 3600, room).all()).results : [];
+  const all = [...old.map((r) => ({ id: r.id, chat: r.chat, body: JSON.parse(r.body) })), ...msgs];
+  later.push(...all.slice(room));
+  for (const some of P.chunk(all.slice(0, room), 5)) await Promise.all(some.map(async (m) => {
+    const status = await tg(env.TELEGRAM_BOT_TOKEN, "sendMessage", m.body).then((r) => r.status, () => 0);
+    if (status === 403) gone.add(m.chat);                                      // they blocked the bot
+    if (!status || status === 429 || status >= 500) { if (!m.id) later.push(m); } // again next minute
+    else if (m.id) sent.push(m.id);
+  }));
+  for (const some of P.chunk(later.filter((m) => !m.id), 50)) await db.batch(some.map((m) => db.prepare("INSERT INTO outbox (chat, body, at) VALUES (?1, ?2, ?3)").bind(m.chat, JSON.stringify(m.body), now)));
+  if (sent.length) await db.prepare(`DELETE FROM outbox WHERE id IN (${sent.map((_, i) => "?" + (i + 1)).join(",")})`).bind(...sent).run();
+  for (const chat of gone) await P.forget(db, chat);
+  if (st.queued || later.length) {
+    await db.prepare("DELETE FROM outbox WHERE at <= ?1").bind(now - 3600).run();
+    st.queued = (await db.prepare("SELECT COUNT(*) AS n FROM outbox").first()).n;
+  }
 }
 
 // Chain-wide counts from the BlockDAG explorer, with how far behind the chain it is. When it's well behind, its
@@ -442,6 +522,7 @@ export function question(u) {
 export default {
   async scheduled(_event, env, ctx) { ctx.waitUntil(run(env).then((r) => console.log("run", JSON.stringify(r)))); },
   async fetch(req, env, ctx) {
+    if (req.method === "POST" && new URL(req.url).pathname === "/telegram") return telegram(req, env);
     const ask = req.method === "GET" ? question(req.url) : null, store = ask && typeof caches !== "undefined" ? caches.default : null;
     let res = store && (await store.match(ask.href).catch(() => null));
     if (!res) {
@@ -493,6 +574,7 @@ async function answer(req, env) {
     pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
     history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
     api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
+    personal_alerts: st.personal || null,
     posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
     { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
 }
