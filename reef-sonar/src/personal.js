@@ -2,7 +2,7 @@
 // They can follow a token with a pool on Reef, any wallet, and prices. A chat is kept as its Telegram number and what it
 // follows: no name, no username, no messages. /stop, or blocking the bot, deletes all of it.
 // No network here: the chain is read with the rpc() it's given, and index.js calls Telegram.
-import { fmt, pct, short, plain, LINKS, txLink } from "./alerts.js";
+import { fmt, pct, short, plain, day, LINKS, txLink } from "./alerts.js";
 
 export const LIMITS = { t: 10, w: 5, p: 10, WALLETS: 300 }; // per chat; and different wallets followed in all
 export const MOVE = 0.05, MOVE_BIG = 0.20; // a price move worth a message, counted from the price in the last one...
@@ -72,7 +72,7 @@ export function tokenCard(p, opt, already) {
   return { text: lines.join(LF), markup: { inline_keyboard: [[btn(every(opt) ? "🔕 Big moves only" : "🔔 Every trade", "a:" + p.token), url("📈 Chart", LINKS.token(p.token))], [btn("✕ Stop " + name(p), "u:t:" + p.token), LIST()]] } };
 }
 export function walletCard(w, already) {
-  return { text: [`👛 ${already ? "You follow" : "You're now following"} <b>${short(w)}</b>`, "", "I'll tell you when it trades on Reef, when BDAG or a token comes in or goes out, when one of its Handshake offers or limit orders is filled, and a day before one of its locks opens.", "",
+  return { text: [`👛 ${already ? "You follow" : "You're now following"} <b>${short(w)}</b>`, "", "I'll tell you when it trades on Reef, when BDAG or a token comes in or goes out, when one of its Handshake offers or limit orders is filled, when someone sends it a counter-offer or a private offer, and a day before one of its locks opens.", "",
     "Only tokens with a pool on Reef count, and changes worth less than 1 BDAG are left out."].join(LF),
   markup: { inline_keyboard: [[btn("✕ Stop " + short(w), "u:w:" + w), LIST()]] } };
 }
@@ -232,11 +232,15 @@ export async function answer(update, { db, pools, own = {}, now }) {
 export function fromAlerts(alerts) {
   const out = [];
   for (const a of alerts) {
-    if (a.about) out.push({ kind: "t", key: a.about.token, chart: a.about.token, ...(a.kind === "swap" ? { only: "moves" } : {}), text: [`${a.emoji} ${b(a.title)}`, ...a.lines.map(esc)].join(LF) });
+    if (a.about && !a.quiet) out.push({ kind: "t", key: a.about.token, chart: a.about.token, ...(a.kind === "swap" ? { only: "moves" } : {}), text: [`${a.emoji} ${b(a.title)}`, ...a.lines.map(esc)].join(LF) });
     const o = a.offer; if (o) {
-      const deal = `${fmt(o.bdag)} BDAG ⇄ ${fmt(o.tok)} ${esc(plain(o.symbol))}`, line = (w, text) => out.push({ kind: "w", key: w, offer: o.id, tx: a.tx, text: `${text}${LF}${deal}` });
+      const deal = `${fmt(o.bdag)} BDAG ⇄ ${fmt(o.tok)} ${esc(plain(o.symbol))}`, line = (w, text, rest = deal) => out.push({ kind: "w", key: w, offer: o.id, tx: a.tx, text: `${text}${LF}${rest}` });
       if (a.filled) { if (o.maker) line(o.maker, `✅ <b>${short(o.maker)}</b>: its offer #${o.id} was filled`); if (o.taker) line(o.taker, `🤝 <b>${short(o.taker)}</b> filled offer #${o.id}`); }
-      else if (o.taker) line(o.taker, `🤝 <b>${short(o.taker)}</b>: a private offer is waiting for it, #${o.id}`);
+      else if (o.taker) { // a private offer, a counter-offer included: what this wallet would give and get
+        const tok = `${fmt(o.tok)} ${esc(plain(o.symbol))}`, net = o.bdag * (1 - (o.feeBps || 0) / 10000);
+        line(o.taker, `🤝 <b>${short(o.taker)}</b> got a private offer, #${o.id}`, [`You'd give ${o.makerGivesNative ? tok : `${fmt(o.bdag)} BDAG`} and get ${o.makerGivesNative ? `${fmt(net)} BDAG after the fee` : tok}.`,
+          `Only this wallet can accept it${o.endsAt ? `, until ${day(o.endsAt, true)}` : ""}.`, ...(a.about ? [] : ["⚠️ This token has no pool on Reef. Check it before you accept."])].join(LF));
+      }
     }
     if (a.soon && a.owner) out.push({ kind: "w", key: a.owner, text: [`⏳ ${b(a.title)}`, ...a.lines.map(esc)].join(LF) });
   }

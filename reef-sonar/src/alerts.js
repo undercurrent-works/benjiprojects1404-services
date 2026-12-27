@@ -118,10 +118,9 @@ export const newPool = (e, tx) => ({ kind: "pool", emoji: "🆕", title: `NEW PO
   lines: [`Token ${short(e.token)}. The pool starts empty: Reef Sonar posts again when liquidity is added.`],
   link: { label: "Safety report", url: LINKS.token(e.token) }, extra: { label: "Trade on Reef", url: LINKS.swap(e.token) }, extra2: { label: "Explorer", url: txLink(tx) } });
 
-// o: { id, makerGivesNative, bdag, tok, symbol, private }
+// o: { id, makerGivesNative, bdag, tok, symbol }
 export const offerCreated = (o) => ({ kind: "offer", emoji: "🤝", title: `New Handshake offer #${o.id}`,
-  lines: [o.makerGivesNative ? `Selling ${fmt(o.bdag)} BDAG for ${fmt(o.tok)} ${plain(o.symbol, 20)}` : `Selling ${fmt(o.tok)} ${plain(o.symbol, 20)} for ${fmt(o.bdag)} BDAG`,
-    o.private ? "Private: only one wallet can fill it." : ""].filter(Boolean),
+  lines: [o.makerGivesNative ? `Selling ${fmt(o.bdag)} BDAG for ${fmt(o.tok)} ${plain(o.symbol, 20)}` : `Selling ${fmt(o.tok)} ${plain(o.symbol, 20)} for ${fmt(o.bdag)} BDAG`],
   link: { label: "Open the offer", url: LINKS.offer(o.id) } });
 
 export const offerFilled = (o, tx) => ({ kind: "offer", emoji: "✅", title: `Handshake offer #${o.id} filled`,
@@ -181,7 +180,7 @@ export function discordEmbed(a) {
 
 // ---------- small helpers ----------
 export const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "?");
-function day(unix, withTime) {
+export function day(unix, withTime) {
   const d = new Date(unix * 1000);
   return withTime ? d.toISOString().slice(0, 16).replace("T", " ") + " UTC" : d.toISOString().slice(0, 10);
 }

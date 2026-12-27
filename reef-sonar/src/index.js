@@ -13,7 +13,7 @@ import * as A from "./alerts.js";
 import * as H from "./history.js";
 import * as P from "./personal.js";
 
-const VERSION = "0.7.1";
+const VERSION = "0.7.2";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -295,10 +295,10 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
     out.unshift({ kind: "chain", emoji: "🔊", title: "Reef Sonar is now posting here", lines: ["Alerts for BlockDAG chain 1404: rug signals on Reef pools, new pools and Kitchen launches, big swaps, Handshake offers, Reef Lock and chain health.", "Read-only: Reef Sonar never asks you to sign anything."] });
     st.dests = sig;
   }
-  const posted = await deliver(dests, out.slice(0, MAX_PER_RUN), errors);
+  const loud = out.filter((a) => !a.quiet), posted = await deliver(dests, loud.slice(0, MAX_PER_RUN), errors);
   await step("telegram setup", () => setUpBot(env, st));
   await step("personal messages", () => sendPersonal(env, st, people, now));
-  st.lastRun = { at: now, alerts: out.length, posted, errors };
+  st.lastRun = { at: now, alerts: loud.length, posted, errors };
   await save(env, st);
   return st.lastRun;
 }
@@ -342,8 +342,9 @@ async function eventsToAlerts(found, byPair, before, st, now) {
         if (a) out.push(a);
       } else if (t0 === T.OfferCreated && at === HANDSHAKE) {
         const id = Number(big(l.topics[1].slice(2))), taker = addr(l.topics[3].slice(2)), token = addr(w[0]), m = await meta(token);
-        const o = { id, makerGivesNative: big(w[3]) === 1n, bdag: units(big(w[1]), 18), tok: units(big(w[2]), m.decimals), symbol: m.symbol, private: !NOBODY.test(taker), maker: addr(l.topics[2].slice(2)), taker: NOBODY.test(taker) ? null : taker };
-        out.push({ ...A.offerCreated(o), ...aboutToken(token, byPair), offer: o, tx });
+        const o = { id, makerGivesNative: big(w[3]) === 1n, bdag: units(big(w[1]), 18), tok: units(big(w[2]), m.decimals), symbol: m.symbol, private: !NOBODY.test(taker), maker: addr(l.topics[2].slice(2)), taker: NOBODY.test(taker) ? null : taker, endsAt: Number(big(w[4])), feeBps: Number(big(w[5])) };
+        // An offer for one wallet (a counter-offer on Handshake is one) is told to that wallet, not to the channel or the token's followers.
+        out.push({ ...A.offerCreated(o), ...aboutToken(token, byPair), offer: o, tx, ...(o.private ? { quiet: true } : {}) });
       } else if (t0 === T.OfferFilled && at === HANDSHAKE) {
         const id = Number(big(l.topics[1].slice(2)));
         const [g] = await rpc([call(HANDSHAKE, SEL.getOffer + word(id))]); const ow = words(g);

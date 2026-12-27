@@ -173,13 +173,19 @@ test("following a wallet again after stopping starts from its balance then", asy
   const bal = { [ME]: 100n * e18 }, { me, minute } = await start({ balance: (a) => bal[a] }); await me.say(ME); await minute(); await me.say("/stop"); bal[ME] = 900n * e18; await me.say(ME);
   assert.equal((await minute()).text, ""); bal[ME] = 950n * e18; assert.match((await minute()).text, /50 BDAG came in/);
 });
-test("offers: the maker hears it was filled, the taker of a private one that it's waiting, token followers both", async () => {
+test("offers: the maker hears it was filled, the taker of a private one what it would give and get, token followers only the fill", async () => {
   const bal = { [ME]: 0n }, offer = (id) => "0x" + AW(ME) + AW(YOU) + AW(TOKEN) + W(2_000n * e18) + W(4_000_000n * e18) + W(0) + W(2) + W(1) + W(0) + W(25);
   const { env, me, minute } = await start({ balance: (a) => bal[a] || 0n, offer }); const you = person(env.DB, 88), fan = person(env.DB, 99, [{ pair: PAIR, token: TOKEN, symbol: "SHARK", price: 0.0005, liquidityBDAG: 1 }]);
   await me.say(ME); await you.say(YOU); await fan.say("SHARK"); await minute();
-  const made = { address: HANDSHAKE, blockNumber: "0x500", logIndex: "0x0", transactionHash: "0xmade", topics: ["0x78aafe8103d6a38623bcbbd50b0c559915c7ffe513d6ce81ef0d15ced8855ebd", "0x" + W(12), "0x" + AW(ME), "0x" + AW(YOU)], data: "0x" + AW(TOKEN) + W(2_000n * e18) + W(4_000_000n * e18) + W(0) + W(0) + W(25) };
+  const made = { address: HANDSHAKE, blockNumber: "0x500", logIndex: "0x0", transactionHash: "0xmade", topics: ["0x78aafe8103d6a38623bcbbd50b0c559915c7ffe513d6ce81ef0d15ced8855ebd", "0x" + W(12), "0x" + AW(ME), "0x" + AW(YOU)], data: "0x" + AW(TOKEN) + W(2_000n * e18) + W(4_000_000n * e18) + W(0) + W(1_798_448_400) + W(25) };
   const a = await minute({ events: [made] }), to = (r, id) => r.mine.filter((p) => p.body.chat_id === id).map((p) => p.body);
-  assert.match(to(a, 88)[0].text, /🤝 <b>0xcdcd…cdcd<\/b>: a private offer is waiting for it, #12\n2,000 BDAG ⇄ 4M SHARK/); assert.match(to(a, 88)[0].reply_markup.inline_keyboard[0][0].url, /offer=12$/); assert.match(to(a, 99)[0].text, /New Handshake offer #12/); assert.equal(to(a, 77).length, 0);
+  assert.match(to(a, 88)[0].text, /🤝 <b>0xcdcd…cdcd<\/b> got a private offer, #12\nYou'd give 2,000 BDAG and get 4M SHARK\.\nOnly this wallet can accept it, until 2026-12-28 09:00 UTC\.$/); assert.match(to(a, 88)[0].reply_markup.inline_keyboard[0][0].url, /offer=12$/); assert.equal(to(a, 99).length, 0); assert.ok(!a.posts.some((p) => /offer #12/.test(p.body.text || "")), "not in the channel"); assert.equal(to(a, 77).length, 0);
+  // the other way round (a counter to someone buying), with no end date and a token that has no pool
+  const sells = await minute({ events: [{ ...made, transactionHash: "0xmade2", topics: [made.topics[0], "0x" + W(13), made.topics[2], made.topics[3]], data: "0x" + AW("0x" + "9".repeat(40)) + W(2_000n * e18) + W(4n * e18) + W(1) + W(0) + W(25) }] });
+  assert.match(to(sells, 88)[0].text, /#13\nYou'd give 4 \S+ and get 1,995 BDAG after the fee\.\nOnly this wallet can accept it\.\n⚠️ This token has no pool on Reef/);
+  // an open offer is still for everyone
+  const open = await minute({ events: [{ ...made, transactionHash: "0xmade3", topics: [made.topics[0], "0x" + W(14), made.topics[2], "0x" + W(0)] }] });
+  assert.match(to(open, 99)[0].text, /New Handshake offer #14/); assert.equal(to(open, 88).length, 0); assert.ok(open.posts.some((p) => /offer #14/.test(p.body.text || "")));
   bal[ME] = 1995n * e18; const b = await minute({ events: [{ ...made, transactionHash: "0xfill", topics: ["0xd5f3552d5f96296cf317f1ff0718c8430d2e840d3f949d1605e153e8f583a958", "0x" + W(12), "0x" + AW(YOU)], data: "0x" + W(5) }] });
   assert.equal(to(b, 77)[0].text, "✅ <b>0xabab…abab</b>: its offer #12 was filled\n2,000 BDAG ⇄ 4M SHARK", "and the BDAG it brought isn't told again"); assert.match(to(b, 99)[0].text, /offer #12 filled/);
 });
