@@ -10,7 +10,7 @@ Every minute it reads the chain and posts:
 | 📉 Price crash | A Reef pool's price falls 20%+ in about a minute |
 | 🆕 New Reef pool / 🍳 Kitchen launch | A pool is created on Reef, or a token is launched on The Kitchen |
 | 🐋 Big buy / sell | A Reef swap of 250,000+ BDAG, or 5%+ of the pool's BDAG side (and at least 10,000 BDAG) |
-| 🤝 / ✅ Handshake | An OTC offer is made, or filled |
+| 🤝 / ✅ Handshake | An OTC offer is made, or filled (an offer for one wallet is told only to that wallet) |
 | 🔒 / ⏳ / 🔓 Reef Lock | LP is locked, a lock unlocks within 24 hours, or a lock is withdrawn |
 | ⛓️ / 🟢 Chain health | No new block for 5 minutes, and when blocks start again |
 
@@ -25,7 +25,7 @@ Anyone can open [@reefsonar_bot](https://t.me/reefsonar_bot) and follow:
 | What | How | They hear about |
 |---|---|---|
 | A token with a pool on Reef | its name or address, or a button on Reef | price moves of 5% or more, big trades (or every trade), liquidity added or pulled, locks, OTC offers |
-| Any wallet | its address, or a button on Reef | its trades on Reef, BDAG and tokens in and out, its Handshake offers and limit orders filled, a private offer waiting, a lock opening within 24 hours |
+| Any wallet | its address, or a button on Reef | its trades on Reef, BDAG and tokens in and out, its Handshake offers and limit orders filled, a private offer or counter-offer made to it, a lock opening within 24 hours |
 | A price | `REEF 200` | once, when the price is reached |
 
 A link can do it in one tap: `https://t.me/reefsonar_bot?start=t_<token>` follows a token, `w_<wallet>` a wallet and
