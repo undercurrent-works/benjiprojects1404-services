@@ -28,6 +28,9 @@ Anyone can open [@reefsonar_bot](https://t.me/reefsonar_bot) and follow:
 | Any wallet | its address, or a button on Reef | its trades on Reef, BDAG and tokens in and out, its Handshake offers and limit orders filled, a private offer waiting, a lock opening within 24 hours |
 | A price | `REEF 200` | once, when the price is reached |
 
+A link can do it in one tap: `https://t.me/reefsonar_bot?start=t_<token>` follows a token, `w_<wallet>` a wallet and
+`p_<token>_<price>` waits for a price (with `-` for the decimal point: `p_0x…_0-0005`). Reef's own buttons use these.
+
 `/list` shows what they follow, `/stop REEF` stops one thing, `/stop` stops everything and deletes it. In private chats
 only: in a group the bot says nothing.
 

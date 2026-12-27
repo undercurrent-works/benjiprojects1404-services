@@ -192,10 +192,10 @@ export async function answer(update, { db, pools, own = {}, now }) {
   if (c === "stop") { await forget(db, chat); return [send(say("Done. Everything you followed is deleted, and I won't message you again. Send /start if you change your mind."))]; }
   if (c === "list") return [send(listCard(await mine(), pools))];
   if (c === "help") return [send(HELP())];
-  if (c === "start") { // from a button on the site: t_0x… follows a token, w_0x… a wallet
-    const m = /^([tw])_(0x[0-9a-f]{40})$/.exec(low);
+  if (c === "start") { // from a button on the site: t_0x… follows a token, w_0x… a wallet, p_0x…_0-5 waits for a price (- is the dot)
+    const m = /^([twp])_(0x[0-9a-f]{40})(?:_(\d+(?:-\d+)?))?$/.exec(low);
     if (m && m[1] === "w") return [send(await followWallet(m[2]))];
-    if (m && P.has(m[2])) return [send(await followToken(m[2]))];
+    if (m && P.has(m[2])) { const level = m[1] === "p" && amount((m[3] || "").replace("-", ".")); return [send(level ? await setPrice(P.get(m[2]), level) : await followToken(m[2]))]; }
     return m ? [send(say("I can't find a pool on Reef for that token yet. If it's brand new, try again in a few minutes.")), send(hello(pools))] : [send(hello(pools))];
   }
   if (!rest) { const l = find(c); return [send(l.length === 1 ? await followToken(l[0].token) : HELP())]; } // "/reef" works too

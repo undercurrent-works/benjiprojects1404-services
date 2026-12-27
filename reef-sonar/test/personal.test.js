@@ -31,6 +31,8 @@ test("Start says what it does and offers the biggest pools; a button on the site
   assert.match(last(await me.say("/start t_" + TOKEN)).text, /You're now following <b>SHARK<\/b>/);
   assert.match(last(await me.say("/start w_" + ME.toUpperCase().replace("0X", "0x"))).text, /You're now following <b>0xabab…abab<\/b>/);
   assert.deepEqual(await me.keeps(), [{ kind: "t", key: TOKEN, opt: "" }, { kind: "w", key: ME, opt: "" }]);
+  assert.match(last(await me.say(`/start p_${REEF}_200`)).text, /when <b>REEF<\/b> goes above <b>200 BDAG/); assert.match(last(await me.say(`/start p_${TOKEN}_0-00035`)).text, /goes below <b>0.00035 BDAG/);
+  assert.deepEqual((await me.keeps()).filter((k) => k.kind === "p").map((k) => k.key), [TOKEN + "<0.00035", REEF + ">200"]);
   const none = await me.say("/start t_" + YOU); assert.match(none[0].text, /can't find a pool/); assert.equal(none.length, 2);
 });
 test("a token by its name, its address or its pool's address, in any case", async () => {
