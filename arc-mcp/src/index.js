@@ -17,9 +17,10 @@ import { findCode, scan } from "./proxy.js";
 import { findPools, V4_NOTE } from "./pools.js";
 import { TOKENS } from "./tokens.js";
 import { launchStatus, nameWarning } from "./names.js";
-import { crescentSwap } from "./crescent-swap.js";
+import { crescentSwap, SWAPPABLE } from "./crescent-swap.js";
+import { bestRoute } from "./route.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.5" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.6" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CN: "mainland China", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -43,7 +44,8 @@ const SEL = { nextOfferId: "0x5f5d0655", getOffer: "0x4579268a", offerReady: "0x
   allowance: "0xdd62ed3e", balanceOf: "0x70a08231", symbol: "0x95d89b41", decimals: "0x313ce567", maxOfferAmount: "0x8848bfa6",
   createUsdc21: "0x784ff6ea", createToken21: "0xb9e5709e", committed: "0x0423dfab" };
 
-const QUOTABLE = Object.keys(TOKENS).filter(k => TOKENS[k].v3Fee);
+// Tokens with real liquidity somewhere on Arc. Two of them (v3Fee in tokens.js) also have a live Uniswap v3 pool to fall back on.
+const QUOTABLE = [...SWAPPABLE.filter(k => k !== "USDC"), "LINK"];
 
 // ---------- helpers ----------
 // A recipient's incoming transfers of one token, newest first, back to `fromBlock` (up to 4 pages of 50).
@@ -247,25 +249,33 @@ const TOOLS = [
   },
   {
     name: "arc_quote",
-    description: "Real Uniswap v3 quote on Arc mainnet, including pool fee and slippage. side=buy: spend `amount` USDC on the token. side=sell: sell `amount` of the token for USDC. Tokens: " + QUOTABLE.join(", ") + ". Read-only; nothing is traded.",
+    description: "What a swap on Arc mainnet would really return right now, using the best route across Arc's exchanges, with pool fees and slippage included. side=buy: spend `amount` USDC on the token. side=sell: sell `amount` of the token for USDC. Tokens: " + QUOTABLE.join(", ") + ". Read-only; nothing is traded. For the tokens Crescent lists, it also gives a link where the user can do the swap from their own wallet.",
     inputSchema: { type: "object", properties: {
       token: { type: "string", enum: QUOTABLE, description: "Token to quote against USDC" }, side: { type: "string", enum: ["buy", "sell"], description: "buy: spend USDC for the token; sell: sell the token for USDC" },
       amount: { type: "string", description: "Decimal amount: USDC when buying, token units when selling" } }, required: ["token", "side", "amount"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run({ token, side, amount }, env) {
-      const t = TOKENS[token]; if (!t || !t.v3Fee) throw new Error("token must be one of " + QUOTABLE.join(", "));
+      const t = QUOTABLE.includes(token) ? TOKENS[token] : null; if (!t) throw new Error("token must be one of " + QUOTABLE.join(", "));
       if (side !== "buy" && side !== "sell") throw new Error("side must be buy or sell");
       const [tin, tout, din, dout] = side === "buy" ? [USDC, t.addr, 6, t.dec] : [t.addr, USDC, t.dec, 6];
       const amt = toUnits(amount, din);
       if (amt === 0n) throw new Error("amount must be above zero");
-      const data = "0xc6a5026a" + addrWord(tin) + addrWord(tout) + word(amt) + word(t.v3Fee) + word(0);
-      const r = await call(env, QUOTER_V3, data);
-      const out = BigInt(r.slice(0, 66));
+      let out, venue;
+      try {
+        const best = await bestRoute(tin, tout, amt);
+        out = best.out; venue = "best route across Arc's exchanges" + (best.venues.length ? `: ${best.venues.join(", ")}` : "");
+      } catch (e) {
+        if (!t.v3Fee) throw e;
+        const r = await call(env, QUOTER_V3, "0xc6a5026a" + addrWord(tin) + addrWord(tout) + word(amt) + word(t.v3Fee) + word(0));
+        out = BigInt(r.slice(0, 66)); venue = `Uniswap v3 on Arc, ${t.v3Fee / 10000}% pool (no best-route answer, so there may be a better price)`;
+      }
       const inN = Number(fromUnits(amt, din)), outN = Number(fromUnits(out, dout));
       const usdPerToken = side === "buy" ? inN / outN : outN / inN;
-      return { venue: `Uniswap v3 on Arc, ${t.v3Fee / 10000}% pool`, side, token,
+      return { venue, side, token,
         you_pay: `${fromUnits(amt, din)} ${side === "buy" ? "USDC" : token}`, you_get: `${fromUnits(out, dout)} ${side === "buy" ? token : "USDC"}`,
-        effective_price_usd: usdPerToken, note: "Quote only; prices move every block." };
+        effective_price_usd: usdPerToken,
+        ...(SWAPPABLE.includes(token) ? { swap_link: `${CRESCENT}swap/?from=${side === "buy" ? "USDC" : token}&to=${side === "buy" ? token : "USDC"}`, swap_fee: "Crescent Swap charges 0.5% plus 0x's own fee, both shown before signing. They aren't in this quote. Not offered in the US, the UK, mainland China or embargoed countries." } : {}),
+        note: "Quote only; prices move every block." };
     },
   },
   {
@@ -706,7 +716,7 @@ async function handle(msg, env, origin) {
     case "initialize": {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       return ok(id, { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER,
-        instructions: "Cadence: tools for Circle's Arc mainnet: balances, Uniswap quotes, Riptide price gaps and rug alarms, Crescent payment links, and Chord OTC (open offers, token checks, and unsigned create/fill/cancel transactions for the user to sign in their own wallet). Nothing here signs or sends anything on the user's behalf. Tools named pro_* cost a fraction of a cent in USDC per call, on Arc or Base, paid with x402: call once to get the price, then retry with params._meta[\"x402/payment\"]. Use the free tools unless the user wants the deeper report." });
+        instructions: "Cadence: tools for Circle's Arc mainnet: balances, best-route swap quotes, Riptide price gaps and rug alarms, Crescent payment links, and Chord OTC (open offers, token checks, and unsigned create/fill/cancel transactions for the user to sign in their own wallet). Nothing here signs or sends anything on the user's behalf. Tools named pro_* cost a fraction of a cent in USDC per call, on Arc or Base, paid with x402: call once to get the price, then retry with params._meta[\"x402/payment\"]. Use the free tools unless the user wants the deeper report." });
     }
     case "notifications/initialized": case "notifications/cancelled": return null;
     case "ping": return ok(id, {});

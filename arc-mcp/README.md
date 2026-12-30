@@ -15,7 +15,7 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | Tool | What it does |
 |---|---|
 | `arc_balances` | Balances of the ten Chord-listed tokens for any Arc address |
-| `arc_quote` | Real Uniswap v3 quote (buy or sell) for cirBTC, EURC, WETH or ARGUS, incl. pool fee and slippage |
+| `arc_quote` | What a swap would really return (buy or sell) through the best route across Arc's exchanges, incl. pool fees and slippage: EURC, WETH, cirBTC, XAUm, VIRTUAL, ARGUS, ARCUS, GBPA, ZARU, LINK. With a Crescent Swap link for the tokens it lists |
 | `riptide_latest` | Riptide's latest price-gap check (Arc vs Coinbase, ARGUS v3 vs v4) after fees |
 | `riptide_rug_alarms` | Riptide's rug-alarm events (sudden price drops, liquidity pulled) |
 | `crescent_payment_link` | A Crescent payment link or invoice (line items, due date) that anyone can pay straight to an address; same link format as the Crescent page |
