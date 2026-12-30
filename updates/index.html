@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#0A1612">
+<title>Updates · Undercurrent Works</title>
+<link rel="canonical" href="https://undercurrent-works.pages.dev/updates/">
+<meta name="description" content="Every change to Reef, Nodal, Handshake, the Kitchen and Reef Sonar on BlockDAG (chain 1404), with dates, current versions and contract addresses.">
+<meta property="og:title" content="Updates from Undercurrent Works"><meta property="og:description" content="Every change to Reef, Nodal, Handshake, the Kitchen and Reef Sonar on BlockDAG (chain 1404), with dates, current versions and contract addresses.">
+<meta property="og:image" content="https://undercurrent-works.pages.dev/og-card.jpg?v=4"><meta property="og:url" content="https://undercurrent-works.pages.dev/updates/"><meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/rss+xml" title="Undercurrent Works updates" href="/updates/feed.xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&family=Spectral:wght@500;600;700&display=swap" rel="stylesheet">
+<!-- Made by build.mjs from updates.json: change those, not this file. -->
+<style>
+:root{--paper:#0A1612;--sheet:#10201B;--ink:#E8EFEC;--ink2:#C9D7D1;--muted:#9CB1A8;--rule:#22392F;--green:#3CC897;--gold:#D9B45A}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(ellipse 900px 520px at 10% -10%,#163A2E 0%,transparent 60%),var(--paper);background-repeat:no-repeat;background-color:var(--paper);color:var(--ink);font:400 16.5px/1.6 "Public Sans",system-ui,sans-serif}
+a{color:var(--green)}a:focus-visible,button:focus-visible{outline:3px solid var(--green);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1060px;margin:0 auto;padding:0 24px}
+h1,h2,h3{font-family:"Spectral",Georgia,serif;font-weight:600;line-height:1.2;margin:0;letter-spacing:-.01em}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:22px 0}
+.brand{font-family:"Spectral",Georgia,serif;font-weight:700;font-size:20px;color:var(--ink);text-decoration:none}.brand span{color:var(--gold)}
+.top nav{display:flex;gap:22px;font-size:15px}.top nav a{color:var(--muted);text-decoration:none}.top nav a:hover,.top nav a[aria-current]{color:var(--ink)}
+h1{font-size:clamp(36px,6vw,54px);margin-top:34px}
+.lede{color:var(--ink2);font-size:18px;max-width:660px;margin:14px 0 0}
+.feeds{margin:16px 0 0;color:var(--muted);font-size:15.5px}
+.lead2{font-size:26px;margin:52px 0 4px}.lead2+p{margin:0 0 18px;color:var(--muted)}
+.now{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.now article{background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:20px 22px}
+.now h3{display:flex;align-items:center;gap:10px;font-size:21px;margin-bottom:8px}.now p{margin:0 0 6px;color:var(--ink2);font-size:15.5px}
+.now dl{margin:12px 0 10px;font-size:14px}.now dt{color:var(--muted)}.now dd{margin:0 0 6px}.now code{font-size:13px;overflow-wrap:anywhere;color:var(--ink)}
+.now .st{color:var(--gold);font-size:14px;margin:0}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.pick button{background:transparent;border:1px solid var(--rule);color:var(--ink2);border-radius:999px;padding:8px 16px;font:500 15px "Public Sans",sans-serif;cursor:pointer}
+.pick button:hover{border-color:var(--green)}.pick button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#06140F}
+.month h2{font-size:22px;margin:34px 0 4px}.month ol{list-style:none;margin:0;padding:0}
+.month li{display:grid;grid-template-columns:84px minmax(0,1fr);gap:18px;padding:20px 0;border-top:1px solid var(--rule);scroll-margin-top:20px}
+.month time{color:var(--muted);font-size:15px;padding-top:1px;font-variant-numeric:tabular-nums}
+.meta{display:flex;align-items:center;gap:8px;margin:0;font-size:14.5px;color:var(--muted)}
+.k{margin-left:4px;padding-left:12px;border-left:1px solid var(--rule)}.kSecurity{color:var(--gold)}
+.month h3{font-size:20px;margin:5px 0 4px}.month h3 a{color:var(--ink);text-decoration:none}.month h3 a:hover{color:var(--green);text-decoration:underline;text-underline-offset:4px}
+.month div>p:last-child{margin:0;color:var(--ink2);max-width:680px}
+[hidden]{display:none!important}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 24px;border-top:1px solid var(--rule);margin-top:44px;padding:22px 0 40px;color:var(--muted);font-size:14px}
+@media (max-width:760px){.now{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:560px){.wrap{padding:0 18px}.month li{grid-template-columns:minmax(0,1fr);gap:4px;padding:18px 0}.top nav{gap:18px}.now article{padding:18px}.now code{font-size:11.5px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><a class="brand" href="/"><img src="/undercurrent-mark.svg" alt="" width="28" height="28" style="vertical-align:-7px;margin-right:9px">Undercurrent <span>Works</span></a>
+    <nav aria-label="Site"><a href="/#work">Projects</a><a href="/updates/" aria-current="page">Updates</a><a href="/#contact">Contact</a></nav></header>
+  <main>
+    <h1>Updates</h1>
+    <p class="lede">What's new on Reef, Nodal, Handshake, the Kitchen and Reef Sonar, our apps on BlockDAG (chain 1404).</p>
+    <p class="feeds">Follow along: <a href="/updates/feed.xml">RSS feed</a> or <a href="/updates/updates.json">data file</a>. Last update: 30 December 2026. For our apps on Arc, see <a href="https://chordotc.com/shipped/">Chord's list</a>.</p>
+    <h2 class="lead2">Right now</h2><p>The current version of each app, to check facts against.</p>
+    <div class="now">
+      <article><h3><img src="/logos/reef.svg" alt="" width="26" height="26">Reef</h3><p>Uniswap V2 style DEX. Anyone can open a pool.</p><p>Pool fee: 0.30%</p>
+        <dl><dt>Router</dt><dd><code>0xbd6fbA41Ab84292163A599510a12d6Bf8B7CCc76</code></dd><dt>Factory</dt><dd><code>0x9603042044b6B1A1637c508F731ba01219142239</code></dd></dl><p class="st">Beta, not independently audited</p></article>
+      <article><h3><img src="/logos/nodal.svg" alt="" width="26" height="26">Nodal</h3><p>Compares Reef and DAGX, and shows an open Handshake offer when one covers the pair.</p><p>Routing fee: 0%. Limit: 1,000,000 BDAG per trade</p>
+        <dl><dt>Router (since 27 Dec 2026)</dt><dd><code>0xA94718d1C312DC741f2D6eEb27eC037615439662</code></dd></dl><p class="st">Beta, not independently audited</p></article>
+      <article><h3><img src="/logos/handshake.svg" alt="" width="26" height="26">Handshake</h3><p>Version 4.1. The maker's funds stay in their wallet until the offer is filled.</p><p>Fee: 0.25% of the BDAG side. Limit: 1,000,000 BDAG per offer</p>
+        <dl><dt>Handshake v4.1 (since 24 Nov 2026)</dt><dd><code>0xDf55Ac60F6436CD06b221b4Fd7252990EFC5C040</code></dd></dl><p class="st">Beta, not independently audited</p></article>
+      <article><h3><img src="/logos/kitchen.svg?v=2" alt="" width="26" height="26">The Kitchen</h3><p>Makes a token and its Reef pool in one transaction. The starting liquidity is locked forever.</p><p>Cost: 5,000 BDAG, plus at least 10,000 BDAG that goes into the pool</p>
+        <dl><dt>Kitchen on BlockDAG</dt><dd><code>0xF30f5E4f46AcAE803815B82CfEC5CD8Fc77eF394</code></dd></dl><p class="st">Beta, not independently audited</p></article>
+    </div>
+    <h2 class="lead2">What changed</h2><p>Newest first.</p>
+    <div class="pick" id="pick" role="group" aria-label="Show one app" hidden><button type="button" data-a="" aria-pressed="true">Everything</button><button type="button" data-a="reef" aria-pressed="false">Reef</button><button type="button" data-a="nodal" aria-pressed="false">Nodal</button><button type="button" data-a="handshake" aria-pressed="false">Handshake</button><button type="button" data-a="kitchen" aria-pressed="false">The Kitchen</button><button type="button" data-a="sonar" aria-pressed="false">Reef Sonar</button></div>
+    <section class="month"><h2>December 2026</h2>
+      <ol>
+        <li id="2026-12-30-a-new-look-a-new-logo-and-orders-from-the-home-page" data-app="kitchen"><time datetime="2026-12-30">30 Dec</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/">A new look, a new logo, and orders from the home page</a></h3><p>Write your token's name, ticker and supply on the ticket, and the cook page opens with it filled in. The contracts didn't change.</p></div></li>
+        <li id="2026-12-30-new-pools-that-got-stuck-can-be-opened" data-app="reef"><time datetime="2026-12-30">30 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kFix">Fix</span></p>
+            <h3><a href="https://reefdex.fyi/app/#pools">New pools that got stuck can be opened</a></h3><p>Someone could send a little of one token to an empty pool, and adding the first liquidity then failed. The Pools tab now sees this and corrects it.</p></div></li>
+        <li id="2026-12-30-ai-assistants-can-prepare-a-limit-order" data-app="reef"><time datetime="2026-12-30">30 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/mcp/">AI assistants can prepare a limit order</a></h3><p>Reef MCP 0.2.0 fills in the order as a Handshake offer. You still check it and sign it yourself.</p></div></li>
+        <li id="2026-12-28-connect-a-phone-wallet" data-app="all"><time datetime="2026-12-28">28 Dec</time>
+          <div><p class="meta"><img src="/undercurrent-mark.svg" alt="" width="20" height="20" loading="lazy">All apps<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/app/">Connect a phone wallet</a></h3><p>Reef, Nodal, Handshake and the Kitchen now work with WalletConnect: scan a code with your phone wallet.</p></div></li>
+        <li id="2026-12-27-nodal-compares-two-dexs" data-app="nodal"><time datetime="2026-12-27">27 Dec</time>
+          <div><p class="meta"><img src="/logos/nodal.svg" alt="" width="20" height="20" loading="lazy">Nodal<span class="k kNew">New</span></p>
+            <h3><a href="https://nodaldex.fyi/">Nodal compares two DEXs</a></h3><p>DAGX joins Reef, on a new router owned by the 2-of-3 multisig. The old router is paused.</p></div></li>
+        <li id="2026-12-27-counter-offers-and-end-dates" data-app="handshake"><time datetime="2026-12-27">27 Dec</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kNew">New</span></p>
+            <h3><a href="https://handshakeotc.fyi/desk/">Counter-offers and end dates</a></h3><p>Suggest your own price on any offer, choose when yours ends, and see recent trades without a wallet.</p></div></li>
+        <li id="2026-12-27-your-own-alerts-on-telegram" data-app="sonar"><time datetime="2026-12-27">27 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef Sonar<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/alerts/">Your own alerts on Telegram</a></h3><p>Follow a token, a wallet or a price, and get a message when something happens. It also tells you when your Handshake offer is filled.</p></div></li>
+        <li id="2026-12-27-handshake-offers-next-to-the-pool-s-price" data-app="reef"><time datetime="2026-12-27">27 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/app/">Handshake offers next to the pool's price</a></h3><p>When someone has an open offer for your pair, the Swap card shows what it pays for the same amount.</p></div></li>
+        <li id="2026-12-26-a-page-and-a-picture-for-every-token" data-app="reef"><time datetime="2026-12-26">26 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/token/">A page and a picture for every token</a></h3><p>Look up any token by name: price, chart, trades and safety checks. A shared link shows that token's own picture.</p></div></li>
+        <li id="2026-12-25-token-check-finds-every-kind-of-proxy" data-app="reef"><time datetime="2026-12-25">25 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kBetter">Better</span></p>
+            <h3><a href="https://reefdex.fyi/token/">Token check finds every kind of proxy</a></h3><p>A proxy is a contract whose code can be swapped later. Hidden code is now a red flag. Same check on Nodal and Reef MCP.</p></div></li>
+        <li id="2026-12-25-new-year-promo-with-easier-rules" data-app="kitchen"><time datetime="2026-12-25">25 Dec</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/promo/">New Year promo, with easier rules</a></h3><p>Cook a token by 31 January 2027 and earn up to 30 REEF back if people pick it up.</p></div></li>
+        <li id="2026-12-25-shark-for-reef-holders" data-app="reef"><time datetime="2026-12-25">25 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/reef/">SHARK for REEF holders</a></h3><p>15 wallets got a share of 10,000,000 SHARK. Every transaction is listed.</p></div></li>
+        <li id="2026-12-22-nodal-s-bdag-limit-covers-every-step-of-a-trade" data-app="nodal"><time datetime="2026-12-22">22 Dec</time>
+          <div><p class="meta"><img src="/logos/nodal.svg" alt="" width="20" height="20" loading="lazy">Nodal<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://reefdex.fyi/reefguard/">Nodal's BDAG limit covers every step of a trade</a></h3><p>Fixed on a new router after a ReefGuard report. That router was replaced again on 27 December.</p></div></li>
+        <li id="2026-12-22-easier-desk" data-app="handshake"><time datetime="2026-12-22">22 Dec</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kBetter">Better</span></p>
+            <h3><a href="https://handshakeotc.fyi/desk/">Easier desk</a></h3><p>Token search, a choice of buying or selling, and a summary before you fill an offer.</p></div></li>
+        <li id="2026-12-21-safety-checks-never-guess" data-app="all"><time datetime="2026-12-21">21 Dec</time>
+          <div><p class="meta"><img src="/undercurrent-mark.svg" alt="" width="20" height="20" loading="lazy">All apps<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://reefdex.fyi/reefguard/">Safety checks never guess</a></h3><p>If a node doesn't answer, the token check and the approvals check say so, and never show a half-finished check as all clear. From ReefGuard reports.</p></div></li>
+        <li id="2026-12-20-stronger-site-protection" data-app="all"><time datetime="2026-12-20">20 Dec</time>
+          <div><p class="meta"><img src="/undercurrent-mark.svg" alt="" width="20" height="20" loading="lazy">All apps<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://reefdex.fyi/reefguard/">Stronger site protection</a></h3><p>Other sites can't show our apps inside their own page, and the wallet code is served from our own sites.</p></div></li>
+        <li id="2026-12-18-first-buyers-on-token-pages" data-app="kitchen"><time datetime="2026-12-18">18 Dec</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/">First buyers on token pages</a></h3><p>See which wallets bought a token in its first five seconds. You can also tip the token's creator.</p></div></li>
+        <li id="2026-12-15-hottest-this-week" data-app="kitchen"><time datetime="2026-12-15">15 Dec</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/#hot">Hottest this week</a></h3><p>Kitchen tokens ranked by how many different wallets bought them.</p></div></li>
+        <li id="2026-12-14-token-profiles-and-community-takeovers" data-app="kitchen"><time datetime="2026-12-14">14 Dec</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/profile/">Token profiles and community takeovers</a></h3><p>Creators can add a description and links. If a creator goes quiet for 30 days, a wallet holding at least 2% can ask to run the profile.</p></div></li>
+        <li id="2026-12-14-chain-1404-scoreboard" data-app="sonar"><time datetime="2026-12-14">14 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef Sonar<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/scoreboard/">Chain 1404 scoreboard</a></h3><p>Real use of the chain, day by day, counted the same way for every app.</p></div></li>
+        <li id="2026-12-13-your-approvals" data-app="all"><time datetime="2026-12-13">13 Dec</time>
+          <div><p class="meta"><img src="/undercurrent-mark.svg" alt="" width="20" height="20" loading="lazy">All apps<span class="k kNew">New</span></p>
+            <h3><a href="https://nodaldex.fyi/">Your approvals</a></h3><p>Check which of our contracts can still move your tokens, and turn that off. On Reef, Nodal and Handshake.</p></div></li>
+        <li id="2026-12-11-add-liquidity-with-one-token" data-app="reef"><time datetime="2026-12-11">11 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/app/#pools">Add liquidity with one token</a></h3><p>Reef splits it for you, with no new contract.</p></div></li>
+        <li id="2026-12-05-reef-terminal" data-app="reef"><time datetime="2026-12-05">5 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/app/#terminal">Reef Terminal</a></h3><p>A live list of every Reef token, with charts, trades, and warnings for crashed or drained pools.</p></div></li>
+        <li id="2026-12-05-reef-sonar" data-app="sonar"><time datetime="2026-12-05">5 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef Sonar<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/alerts/">Reef Sonar</a></h3><p>Alerts from chain 1404 on Telegram: new pools, large trades and more.</p></div></li>
+        <li id="2026-12-04-reef-mcp-and-token-logos" data-app="reef"><time datetime="2026-12-04">4 Dec</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/mcp/">Reef MCP and token logos</a></h3><p>AI assistants can read Reef, Nodal and Handshake. Token logos show across the apps.</p></div></li>
+      </ol></section>
+    <section class="month"><h2>November 2026</h2>
+      <ol>
+        <li id="2026-11-29-reefguard-bug-bounty" data-app="all"><time datetime="2026-11-29">29 Nov</time>
+          <div><p class="meta"><img src="/undercurrent-mark.svg" alt="" width="20" height="20" loading="lazy">All apps<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://reefdex.fyi/reefguard/">ReefGuard bug bounty</a></h3><p>People who find bugs in our apps are paid in SHARK, and every reward is listed.</p></div></li>
+        <li id="2026-11-28-the-new-reef-app-with-a-limit-tab" data-app="reef"><time datetime="2026-11-28">28 Nov</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/app/">The new Reef app, with a Limit tab</a></h3><p>Swap, Pools, Launch and Partners in one app. Limit orders are posted as Handshake offers.</p></div></li>
+        <li id="2026-11-24-handshake-v4-1" data-app="handshake"><time datetime="2026-11-24">24 Nov</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://handshakeotc.fyi/how-it-works/">Handshake v4.1</a></h3><p>Fixes from two security scans, on a new contract owned by the 2-of-3 multisig. This is the current version.</p></div></li>
+        <li id="2026-11-20-reef-pay-invoices" data-app="reef"><time datetime="2026-11-20">20 Nov</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/pay/">Reef Pay invoices</a></h3><p>Payment links with line items, due dates and a paid badge.</p></div></li>
+        <li id="2026-11-19-handshake-v4-never-holds-funds" data-app="handshake"><time datetime="2026-11-19">19 Nov</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kNew">New</span></p>
+            <h3><a href="https://handshakeotc.fyi/how-it-works/">Handshake v4 never holds funds</a></h3><p>Offers stay in the maker's wallet until they're filled, and both sides settle in one transaction.</p></div></li>
+        <li id="2026-11-19-the-kitchen-on-base" data-app="kitchen"><time datetime="2026-11-19">19 Nov</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/cook/#base">The Kitchen on Base</a></h3><p>The same token maker on Base, with the pool on Uniswap.</p></div></li>
+        <li id="2026-11-16-reef-lock" data-app="reef"><time datetime="2026-11-16">16 Nov</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/lock/">Reef Lock</a></h3><p>Lock liquidity or any token for 30 days to 10 years. Nobody can unlock early, including us.</p></div></li>
+        <li id="2026-11-15-the-kitchen-opens" data-app="kitchen"><time datetime="2026-11-15">15 Nov</time>
+          <div><p class="meta"><img src="/logos/kitchen.svg?v=2" alt="" width="20" height="20" loading="lazy">The Kitchen<span class="k kNew">New</span></p>
+            <h3><a href="https://cookedmeme.fyi/">The Kitchen opens</a></h3><p>Make a token and its Reef pool in one transaction, with no code.</p></div></li>
+      </ol></section>
+    <section class="month"><h2>October 2026</h2>
+      <ol>
+        <li id="2026-10-11-share-links-and-price-checks" data-app="handshake"><time datetime="2026-10-11">11 Oct</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kNew">New</span></p>
+            <h3><a href="https://handshakeotc.fyi/">Share links and price checks</a></h3><p>Link straight to an offer, compare it with Reef's price, and show offers on any website.</p></div></li>
+        <li id="2026-10-02-security-review-published" data-app="reef"><time datetime="2026-10-02">2 Oct</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kSecurity">Security</span></p>
+            <h3><a href="https://undercurrent-works.pages.dev/security-review/">Security review published</a></h3><p>Our own review, with every contract matched to its source on the chain. It isn't an independent audit.</p></div></li>
+        <li id="2026-10-01-reef-is-live-on-chain-1404" data-app="reef"><time datetime="2026-10-01">1 Oct</time>
+          <div><p class="meta"><img src="/logos/reef.svg" alt="" width="20" height="20" loading="lazy">Reef<span class="k kNew">New</span></p>
+            <h3><a href="https://reefdex.fyi/">Reef is live on chain 1404</a></h3><p>Open pools and swaps, with a 0.30% fee.</p></div></li>
+        <li id="2026-10-01-handshake-is-live-on-chain-1404" data-app="handshake"><time datetime="2026-10-01">1 Oct</time>
+          <div><p class="meta"><img src="/logos/handshake.svg" alt="" width="20" height="20" loading="lazy">Handshake<span class="k kNew">New</span></p>
+            <h3><a href="https://handshakeotc.fyi/">Handshake is live on chain 1404</a></h3><p>The first version, with beta limits.</p></div></li>
+      </ol></section>
+    <section class="month"><h2>September 2026</h2>
+      <ol>
+        <li id="2026-09-30-nodal-routes-through-reef" data-app="nodal"><time datetime="2026-09-30">30 Sept</time>
+          <div><p class="meta"><img src="/logos/nodal.svg" alt="" width="20" height="20" loading="lazy">Nodal<span class="k kNew">New</span></p>
+            <h3><a href="https://nodaldex.fyi/">Nodal routes through Reef</a></h3><p>Nodal's first source of liquidity on chain 1404.</p></div></li>
+      </ol></section>
+  </main>
+  <footer><span>Undercurrent Works</span><span><a href="/status/">Service status</a> &middot; <a href="/security-review/">Security review</a> &middot; <a href="https://github.com/undercurrent-works">GitHub</a></span><span>Nothing here is financial, investment or legal advice.</span></footer>
+</div>
+<script>
+(function () {
+  var pick = document.getElementById("pick"); pick.hidden = false;
+  pick.addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    pick.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+    document.querySelectorAll(".month").forEach(function (m) {
+      var n = 0;
+      m.querySelectorAll("li").forEach(function (l) { var a = l.dataset.app, on = !b.dataset.a || a === b.dataset.a || (a === "all" && b.dataset.a !== "sonar"); l.hidden = !on; if (on) n++; });
+      m.hidden = !n;
+    });
+  });
+})();
+</script>
+</body>
+</html>
