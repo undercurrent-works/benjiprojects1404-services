@@ -8,7 +8,7 @@
   ],
   "updates": [
     {"date": "2026-12-30", "app": "kitchen", "kind": "New", "title": "A new look, a new logo, and orders from the home page", "text": "Write your token's name, ticker and supply on the ticket, and the cook page opens with it filled in. The contracts didn't change.", "url": "https://cookedmeme.fyi/"},
-    {"date": "2026-12-30", "app": "reef", "kind": "Fix", "title": "New pools that got stuck can be opened", "text": "Someone could send a little of one token to an empty pool, and adding the first liquidity then failed. The Pools tab now sees this and corrects it.", "url": "https://reefdex.fyi/app/#pool"},
+    {"date": "2026-12-30", "app": "reef", "kind": "Fix", "title": "New pools that got stuck can be opened", "text": "Someone could send a little of one token to an empty pool, and adding the first liquidity then failed. The Pools tab now sees this and corrects it.", "url": "https://reefdex.fyi/app/#pools"},
     {"date": "2026-12-30", "app": "reef", "kind": "New", "title": "AI assistants can prepare a limit order", "text": "Reef MCP 0.2.0 fills in the order as a Handshake offer. You still check it and sign it yourself.", "url": "https://reefdex.fyi/mcp/"},
     {"date": "2026-12-28", "app": "all", "kind": "New", "title": "Connect a phone wallet", "text": "Reef, Nodal, Handshake and the Kitchen now work with WalletConnect: scan a code with your phone wallet.", "url": "https://reefdex.fyi/app/"},
     {"date": "2026-12-27", "app": "nodal", "kind": "New", "title": "Nodal compares two DEXs", "text": "DAGX joins Reef, on a new router owned by the 2-of-3 multisig. The old router is paused.", "url": "https://nodaldex.fyi/"},
@@ -28,7 +28,7 @@
     {"date": "2026-12-14", "app": "kitchen", "kind": "New", "title": "Token profiles and community takeovers", "text": "Creators can add a description and links. If a creator goes quiet for 30 days, a wallet holding at least 2% can ask to run the profile.", "url": "https://cookedmeme.fyi/profile/"},
     {"date": "2026-12-14", "app": "sonar", "kind": "New", "title": "Chain 1404 scoreboard", "text": "Real use of the chain, day by day, counted the same way for every app.", "url": "https://reefdex.fyi/scoreboard/"},
     {"date": "2026-12-13", "app": "all", "kind": "New", "title": "Your approvals", "text": "Check which of our contracts can still move your tokens, and turn that off. On Reef, Nodal and Handshake.", "url": "https://nodaldex.fyi/"},
-    {"date": "2026-12-11", "app": "reef", "kind": "New", "title": "Add liquidity with one token", "text": "Reef splits it for you, with no new contract.", "url": "https://reefdex.fyi/app/#pool"},
+    {"date": "2026-12-11", "app": "reef", "kind": "New", "title": "Add liquidity with one token", "text": "Reef splits it for you, with no new contract.", "url": "https://reefdex.fyi/app/#pools"},
     {"date": "2026-12-05", "app": "reef", "kind": "New", "title": "Reef Terminal", "text": "A live list of every Reef token, with charts, trades, and warnings for crashed or drained pools.", "url": "https://reefdex.fyi/app/#terminal"},
     {"date": "2026-12-05", "app": "sonar", "kind": "New", "title": "Reef Sonar", "text": "Alerts from chain 1404 on Telegram: new pools, large trades and more.", "url": "https://reefdex.fyi/alerts/"},
     {"date": "2026-12-04", "app": "reef", "kind": "New", "title": "Reef MCP and token logos", "text": "AI assistants can read Reef, Nodal and Handshake. Token logos show across the apps.", "url": "https://reefdex.fyi/mcp/"},
