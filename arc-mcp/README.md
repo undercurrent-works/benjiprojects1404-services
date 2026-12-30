@@ -31,7 +31,7 @@ Chord OTC transaction that the user reviews and signs in their own wallet.
 | Tool | Price | What it does |
 |---|---|---|
 | `pro_wallet_report` | $0.005 | Every ERC-20 an address holds (with the explorer's USD estimate and scam flags), wallet or contract (e.g. a Safe), creator, its 20 latest token transfers with counterparties, and its open Chord OTC offers |
-| `pro_token_report` | $0.005 | The `chord_token_check` code check plus holders count, supply, 24h volume, top 10 holders by type (burn, pool, contract, wallet), concentration outside burns and pools, and Riptide rug alarms in the last 30 days. Supply and holder balances are read from the chain at one block, given in `read_at`, so anyone can repeat them; the holder count is the explorer's own |
+| `pro_token_report` | $0.005 | The `chord_token_check` code check plus holders count, supply, 24h volume, top 10 holders by type (burn, pool, Uniswap v4's shared pool contract, other contract, wallet), concentration outside burns and pools, and Riptide rug alarms in the last 30 days. Supply and holder balances are read from the chain at one block, given in `read_at`, so anyone can repeat them; the holder count and the list of top holders are the explorer's own. A holder only counts as a pool when the exchange's factory confirms on-chain that it made it, never by its name |
 
 The agent pays in USDC on Arc or Base with [x402](https://x402.org) v2, scheme `exact` (an EIP-3009 authorization it signs),
 networks `eip155:5042` (Arc) and `eip155:8453` (Base), settled by [Circle's Facilitator Service](https://developers.circle.com/facilitator-service),

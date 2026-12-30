@@ -14,8 +14,9 @@ import { chordStats } from "./stats.js";
 import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, baseCall, NETWORKS, PAID_ON } from "./x402.js";
 import { findCode, scan } from "./proxy.js";
+import { findPools, V4_NOTE } from "./pools.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.3" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.4" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CN: "mainland China", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -124,6 +125,26 @@ async function rpcBatch(env, calls) {
     if (Array.isArray(j)) for (const x of j) if (x && !x.error && x.result != null && x.id in out) out[x.id] = x.result;
   } catch { /* read them one by one below */ }
   return Promise.all(out.map((v, i) => v ?? rpc(env, calls[i][0], calls[i][1])));
+}
+// Small questions for contracts that may not know the answer: the result, false when the contract refuses, or null when no
+// node answered. Ten at a time (the free nodes' limit), and what one node skips is asked again at the next.
+async function askMany(calls) {
+  const out = new Array(calls.length).fill(null);
+  for (let n = 0; n < PUBLIC_RPCS.length && out.includes(null); n++) {
+    const left = out.flatMap((v, i) => v === null ? [i] : []), groups = [];
+    for (let i = 0; i < left.length; i += 10) groups.push(left.slice(i, i + 10));
+    await Promise.all(groups.map(async ids => {
+      try {
+        const r = await fetch(PUBLIC_RPCS[rpcTurn++ % PUBLIC_RPCS.length][1], { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify(ids.map(id => ({ jsonrpc: "2.0", id, method: "eth_call", params: [calls[id], "latest"] }))) });
+        const j = await r.json();
+        if (Array.isArray(j)) for (const x of j) if (x && ids.includes(x.id)) {
+          if (typeof x.result === "string") out[x.id] = x.result; else if (/revert/i.test(x.error?.message || "")) out[x.id] = false;
+        }
+      } catch { /* the next node */ }
+    }));
+  }
+  return out;
 }
 const call = (env, to, data) => rpc(env, "eth_call", [{ to, data }, "latest"]);
 const chordAddr = env => (env.CHORD_OTC && isAddr(env.CHORD_OTC) ? env.CHORD_OTC : CHORD).toLowerCase();
@@ -576,7 +597,7 @@ const PRO_TOOLS = [
   {
     name: "pro_token_report",
     price: 5000n, // $0.005
-    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, Uniswap pool, contract, wallet), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Supply and holder balances are read at one block, which the report names, so they can be checked. Facts, not a rating. Read-only.",
+    description: "PRO ($0.005 per call, paid in USDC on Arc or Base via x402). Deep report on any Arc token: the code check from chord_token_check (upgradeable, owner powers, transfer tax), plus holders count, supply, 24h volume, the top 10 holders with their share of supply and who they are (burn address, liquidity pool, Uniswap v4's shared pool contract, contract, wallet; a pool only counts when its exchange's factory confirms it on-chain), how concentrated it is outside burns and pools, and any Riptide rug alarms on it in the last 30 days. Supply and holder balances are read at one block, which the report names, so they can be checked. Facts, not a rating. Read-only.",
     inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc" } }, required: ["token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     summary: "Deep safety and holder report on any Arc token",
@@ -606,8 +627,13 @@ const PRO_TOOLS = [
         read_at = { block: parseInt(latest.number, 16), time: new Date(parseInt(latest.timestamp, 16) * 1000).toISOString() };
       } catch { /* keep the explorer's numbers; read_at stays null and the note says so */ }
       const pct = v => supply ? +(Number((v * 1000000n) / supply) / 10000).toFixed(2) : null;
+      const pools = await findPools(askMany, a, list.filter(h => h.contract).map(h => h.address));
+      // null: no node could say, so go by the explorer's name for now and let the report say that.
+      const kindOf = h => { if (h.l === "burn address") return "burn"; if (!h.contract) return "wallet";
+        const p = pools[h.address.toLowerCase()]; return p === "v4" ? "shared pool contract" : (p ?? /pool|pair/i.test(h.l || "")) ? "liquidity pool" : "contract"; };
+      const guessed = Object.values(pools).includes(null);
       const top = list.sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0)).map(h => ({ address: h.address, label: h.l,
-        kind: h.l === "burn address" ? "burn" : /pool|pair/i.test(h.l || "") ? "liquidity pool" : h.contract ? "contract" : "wallet",
+        kind: kindOf(h), ...(kindOf(h) === "shared pool contract" ? { about: V4_NOTE } : {}),
         amount: fromUnits(h.value, dec), pct_of_supply: pct(h.value), value: h.value }));
       const other = top.filter(h => h.kind === "wallet" || h.kind === "contract");
       const sym = (info?.symbol || check.symbol || "").toUpperCase();
@@ -618,6 +644,7 @@ const PRO_TOOLS = [
           largest_single_holder_pct: other[0]?.pct_of_supply ?? 0 },
         riptide_rug_alarms_30d: alarms ? (alarms.rows || []).filter(e => String(e.pair || "").toUpperCase().includes(sym) && sym).map(e => ({ at: new Date(e.ts * 1000).toISOString(), pair: e.pair, kind: e.kind, change_pct: +(e.change * 100).toFixed(1) })) : null,
         sources: { code: "Arc, latest block", total_supply_and_top_holder_balances: read_at ? `Arc, block ${read_at.block}` : "Arc's explorer (the chain couldn't be read at one block just now)",
+          which_holders_are_pools: guessed ? "The explorer's names for some of them (the chain couldn't be asked just now)" : "Arc: the exchange's own factory confirms each pool. A pool of an exchange we don't know is shown as a contract",
           holders_count_and_who_the_top_holders_are: "Arc's explorer, which can be a moment behind the chain" },
         note: "Facts from the token's code, the chain and Arc's explorer, not a rating or advice." };
     },

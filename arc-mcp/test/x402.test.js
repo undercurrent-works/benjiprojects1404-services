@@ -41,7 +41,8 @@ globalThis.fetch = async (input, init = {}) => {
     if (p.startsWith(`/tokens/${TOKEN}/holders`)) return json({ items: [
       { address: { hash: "0x000000000000000000000000000000000000dEaD", is_contract: false }, value: "500000000000000000000000000" },
       { address: { hash: "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02", is_contract: true, name: "UniswapV3Pool" }, value: "200000000000000000000000000" },
-      { address: { hash: "0x1111111111111111111111111111111111111111", is_contract: false }, value: "50000000000000000000000000" }] });
+      { address: { hash: "0x1111111111111111111111111111111111111111", is_contract: false }, value: "50000000000000000000000000" },
+      ...(state.v4 ? [{ address: { hash: "0x8366a39CC670B4001A1121B8F6A443A643e40951", is_contract: true, name: "PoolManager" }, value: "36783725898145546097287993" }] : [])] });
     if (p.startsWith(`/tokens/${TOKEN}`)) return json({ name: "Argus", symbol: "ARGUS", decimals: "18", total_supply: "1000000000000000000000000000", holders_count: "20323", volume_24h: "1478824", reputation: "ok" });
     if (p.includes("/tokens?type=ERC-20")) return json({ items: [{ token: { address_hash: USDC, symbol: "USDC", name: "USDC", decimals: "6", exchange_rate: "1" }, value: "22250000" },
       { token: { address_hash: TOKEN, symbol: "ARGUS", name: "Argus", decimals: "18", exchange_rate: "0.002" }, value: "1000000000000000000000" }] });
@@ -141,7 +142,7 @@ test("token report: supply and balances come from the chain at one named block, 
   const HOLDER = "1111111111111111111111111111111111111111", POOL = "6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
   state.block = { number: "0x2466a5c", timestamp: "0x694cd2e0" };
   const e18 = 10n ** 18n, asked = [];
-  state.batch = calls => calls.map(c => { asked.push(c.params[1]); const d = c.params[0].data;
+  state.batch = calls => calls[0].params[1] === "latest" ? poolAnswers(calls) : calls.map(c => { asked.push(c.params[1]); const d = c.params[0].data;
     // The wallet sold half since the explorer looked, and it now holds less than before; the node skips one answer.
     if (d.includes(POOL)) return { jsonrpc: "2.0", id: c.id, error: { message: "busy" } };
     return { jsonrpc: "2.0", id: c.id, result: word(d === "0x18160ddd" ? 1_000_000_000n * e18 : d.includes(HOLDER) ? 25_000_000n * e18 : 500_000_000n * e18) }; }).reverse();
@@ -158,12 +159,44 @@ test("token report: supply and balances come from the chain at one named block, 
   assert.ok(r.top_holders.every(h => !("value" in h)));
 });
 
+// What the chain says about the mocked holder 0x6A3b…1e02: a Uniswap v3 pool (USDC and TOKEN, 1%) that the real factory made.
+const V3_FACTORY = "0xf0db7b58379503491d857db50ac9ece64c653918", V3_POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
+const poolAnswers = (calls, real = true) => calls.map(c => { const { to, data } = c.params[0];
+  const v = to === V3_FACTORY ? (real ? V3_POOL : OTHER.address) : { "0xc45a0155": V3_FACTORY, "0x0dfe1681": USDC, "0xd21220a7": TOKEN, "0xddca3f43": "0x2710" }[data];
+  return v ? { jsonrpc: "2.0", id: c.id, result: word(v) } : { jsonrpc: "2.0", id: c.id, error: { code: 3, message: "execution reverted" } }; });
+
+test("token report: a pool counts because its factory says so, and one that lies is a plain contract", async () => {
+  for (const real of [true, false]) {
+    reset();
+    state.batch = calls => poolAnswers(calls, real);
+    const pr = (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
+    const r = (await mcp(env(), call("pro_token_report", { token: TOKEN }, await pay(pr)))).result.structuredContent;
+    assert.equal(r.top_holders[1].kind, real ? "liquidity pool" : "contract");
+    assert.equal(r.concentration.top10_outside_burn_and_pools_pct, real ? 5 : 25, "a pretend pool can't hide what it holds");
+    assert.match(r.sources.which_holders_are_pools, /factory confirms/);
+  }
+});
+
+test("token report: Uniswap v4's PoolManager is shown as shared, not as one pool, and stays out of the concentration", async () => {
+  reset();
+  state.v4 = true;
+  state.batch = calls => poolAnswers(calls);
+  const pr = (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
+  const r = (await mcp(env(), call("pro_token_report", { token: TOKEN }, await pay(pr)))).result.structuredContent;
+  const h = r.top_holders.find(x => /^0x8366/i.test(x.address));
+  assert.equal(h.kind, "shared pool contract");
+  assert.match(h.about, /isn't one pool/);
+  assert.equal(r.concentration.top10_outside_burn_and_pools_pct, 5);
+});
+
 test("token report: without the chain it uses the explorer's numbers and says so", async () => {
   reset();
   const pr = (await mcp(env(), call("pro_token_report", { token: TOKEN }))).result.structuredContent;
   const r = (await mcp(env(), call("pro_token_report", { token: TOKEN }, await pay(pr)))).result.structuredContent;
   assert.equal(r.read_at, null);
   assert.match(r.sources.total_supply_and_top_holder_balances, /explorer/);
+  assert.equal(r.top_holders[1].kind, "liquidity pool");
+  assert.match(r.sources.which_holders_are_pools, /explorer's names/);
   assert.equal(r.concentration.top10_outside_burn_and_pools_pct, 5);
 });
 
