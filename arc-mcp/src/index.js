@@ -20,7 +20,7 @@ import { launchStatus, nameWarning } from "./names.js";
 import { crescentSwap, SWAPPABLE } from "./crescent-swap.js";
 import { bestRoute } from "./route.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.6" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.7" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CN: "mainland China", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -45,7 +45,7 @@ const SEL = { nextOfferId: "0x5f5d0655", getOffer: "0x4579268a", offerReady: "0x
   createUsdc21: "0x784ff6ea", createToken21: "0xb9e5709e", committed: "0x0423dfab" };
 
 // Tokens with real liquidity somewhere on Arc. Two of them (v3Fee in tokens.js) also have a live Uniswap v3 pool to fall back on.
-const QUOTABLE = [...SWAPPABLE.filter(k => k !== "USDC"), "LINK"];
+const QUOTABLE = SWAPPABLE.filter(k => k !== "USDC");
 
 // ---------- helpers ----------
 // A recipient's incoming transfers of one token, newest first, back to `fromBlock` (up to 4 pages of 50).
@@ -260,10 +260,11 @@ const TOOLS = [
       const [tin, tout, din, dout] = side === "buy" ? [USDC, t.addr, 6, t.dec] : [t.addr, USDC, t.dec, 6];
       const amt = toUnits(amount, din);
       if (amt === 0n) throw new Error("amount must be above zero");
-      let out, venue;
+      let out, venue, warning;
       try {
         const best = await bestRoute(tin, tout, amt);
         out = best.out; venue = "best route across Arc's exchanges" + (best.venues.length ? `: ${best.venues.join(", ")}` : "");
+        if (best.worse >= 0.02) warning = `This price is about ${(best.worse * 100).toFixed(1)}% worse than the market's: there isn't enough liquidity on Arc for this amount. A smaller one gets a better price.`;
       } catch (e) {
         if (!t.v3Fee) throw e;
         const r = await call(env, QUOTER_V3, "0xc6a5026a" + addrWord(tin) + addrWord(tout) + word(amt) + word(t.v3Fee) + word(0));
@@ -273,7 +274,7 @@ const TOOLS = [
       const usdPerToken = side === "buy" ? inN / outN : outN / inN;
       return { venue, side, token,
         you_pay: `${fromUnits(amt, din)} ${side === "buy" ? "USDC" : token}`, you_get: `${fromUnits(out, dout)} ${side === "buy" ? token : "USDC"}`,
-        effective_price_usd: usdPerToken,
+        effective_price_usd: usdPerToken, ...(warning ? { warning } : {}),
         ...(SWAPPABLE.includes(token) ? { swap_link: `${CRESCENT}swap/?from=${side === "buy" ? "USDC" : token}&to=${side === "buy" ? token : "USDC"}`, swap_fee: "Crescent Swap charges 0.5% plus 0x's own fee, both shown before signing. They aren't in this quote. Not offered in the US, the UK, mainland China or embargoed countries." } : {}),
         note: "Quote only; prices move every block." };
     },
