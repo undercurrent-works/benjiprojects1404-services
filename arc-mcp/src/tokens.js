@@ -1,8 +1,8 @@
 // The tokens listed on Chord OTC, matched by address (Arc has look-alike tokens with the same names).
 export const TOKENS = {
   USDC:    { addr: "0x3600000000000000000000000000000000000000", dec: 6 },
-  EURC:    { addr: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6,  v3Fee: 500 },
-  WETH:    { addr: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18, v3Fee: 3000 },
+  EURC:    { addr: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6 },
+  WETH:    { addr: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18 },
   cirBTC:  { addr: "0x171a4217b86a807a64eb94757db6849fb4bdbaa0", dec: 8,  v3Fee: 100 },
   LINK:    { addr: "0x76a443768a5e3b8d1aed0105fc250877841deb40", dec: 18 },
   VIRTUAL: { addr: "0x8c4252c87081c88c6ad57d6dd97e1cafebf842b7", dec: 18 },
