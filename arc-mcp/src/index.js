@@ -15,8 +15,11 @@ import { crescentAI } from "./crescent-ai.js";
 import { requirements, paymentRequired, checkPayment, settle, seller, sweep, baseCall, NETWORKS, PAID_ON } from "./x402.js";
 import { findCode, scan } from "./proxy.js";
 import { findPools, V4_NOTE } from "./pools.js";
+import { TOKENS } from "./tokens.js";
+import { launchStatus, nameWarning } from "./names.js";
+import { crescentSwap } from "./crescent-swap.js";
 
-const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.4" };
+const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.5" };
 // Chord OTC isn't offered in these places (matches the desk). The country is Cloudflare's view of the caller's
 // connection, which for an agent is usually its host, so chord_prepare also needs the user's own confirmation.
 const BLOCKED_REGIONS = { US: "the US", GB: "the UK", CN: "mainland China", CU: "Cuba", IR: "Iran", KP: "North Korea", SY: "Syria" };
@@ -40,25 +43,6 @@ const SEL = { nextOfferId: "0x5f5d0655", getOffer: "0x4579268a", offerReady: "0x
   allowance: "0xdd62ed3e", balanceOf: "0x70a08231", symbol: "0x95d89b41", decimals: "0x313ce567", maxOfferAmount: "0x8848bfa6",
   createUsdc21: "0x784ff6ea", createToken21: "0xb9e5709e", committed: "0x0423dfab" };
 
-// The ten tokens listed on Chord OTC, matched by address (Arc has look-alike tokens with the same names).
-const TOKENS = {
-  USDC:    { addr: USDC, dec: 6 },
-  EURC:    { addr: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6,  v3Fee: 500 },
-  WETH:    { addr: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18, v3Fee: 3000 },
-  cirBTC:  { addr: "0x171a4217b86a807a64eb94757db6849fb4bdbaa0", dec: 8,  v3Fee: 100 },
-  LINK:    { addr: "0x76a443768a5e3b8d1aed0105fc250877841deb40", dec: 18 },
-  VIRTUAL: { addr: "0x8c4252c87081c88c6ad57d6dd97e1cafebf842b7", dec: 18 },
-  ARGUS:   { addr: "0xece5ca8bf9220718e5727754026757512212cb3c", dec: 18, v3Fee: 10000 },
-  ARCUS:   { addr: "0xb7c934ff18730c24e6113bb4bc5a68feef16fd29", dec: 18 },
-  GBPA:    { addr: "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b", dec: 6 },
-  MXNB:    { addr: "0xf197ffc28c23e0309b5559e7a166f2c6164c80aa", dec: 6 },
-  QCAD:    { addr: "0xd70c2fa4232e054b373efaea98e4138511c2a309", dec: 6 },
-  ZARU:    { addr: "0xe205b4e7ac03e3f7b2060c3edf2171aa7126c0d5", dec: 18 },
-  KRW1:    { addr: "0x303dbb88ba14626c7a927e983b73267c575315f7", dec: 18 },
-  XAUm:    { addr: "0x178b01f61cbea1d2a5581fe1621be607835ec349", dec: 18 },
-  AUDF:    { addr: "0xd2a530170d71a9cfe1651fb468e2b98f7ed7456b", dec: 6 },
-  BRLA:    { addr: "0x75700e137c05b2beb2b3a436ccb551652e3d8b11", dec: 18 },
-};
 const QUOTABLE = Object.keys(TOKENS).filter(k => TOKENS[k].v3Fee);
 
 // ---------- helpers ----------
@@ -153,13 +137,14 @@ const isV21 = env => !!CHORD_V21 && chordAddr(env) === CHORD_V21.toLowerCase();
 const offerLink = (env, id) => CHORD_SITE + (isV21(env) ? "#c=2.1&offer=" : "#offer=") + id;
 const words = hex => (hex || "0x").slice(2).match(/.{64}/g) || [];
 const wAddr = w => "0x" + w.slice(24);
-function decodeString(hex) {
+function decodeString(hex, raw = false) { // raw: keep every character, for comparing look-alike names only (never shown)
   const h = (hex || "0x").slice(2); if (!h) return null;
   try {
     let bytes;
     if (h.length >= 128 && BigInt("0x" + h.slice(0, 64)) === 32n) bytes = h.slice(128, 128 + Number(BigInt("0x" + h.slice(64, 128))) * 2);
     else bytes = h.slice(0, 64).replace(/(00)+$/, "");
-    return decodeURIComponent(bytes.replace(/../g, "%$&")).replace(/[^\x20-\x7e]/g, "").slice(0, 16) || null;
+    const text = decodeURIComponent(bytes.replace(/../g, "%$&"));
+    return raw ? text.slice(0, 64) : text.replace(/[^\x20-\x7e]/g, "").slice(0, 16) || null;
   } catch { return null; }
 }
 // Listed tokens by address; anything else is read from the chain and marked unlisted.
@@ -168,7 +153,7 @@ async function tokenMeta(env, addr) {
   const a = addr.toLowerCase();
   if (BY_ADDR[a]) return BY_ADDR[a];
   const [s, d] = await Promise.all([call(env, a, SEL.symbol).catch(() => "0x"), call(env, a, SEL.decimals).catch(() => "0x")]);
-  return { sym: decodeString(s) || "TOKEN", dec: d && d !== "0x" ? Number(BigInt(d)) : 18, listed: false };
+  return { sym: decodeString(s) || "TOKEN", raw: decodeString(s, true) || "", dec: d && d !== "0x" ? Number(BigInt(d)) : 18, listed: false };
 }
 // ---------- Argus launchpad tokens (argus.world) ----------
 // Argus launches three kinds of token, each from its own portal. In all three, wallet-to-wallet transfers are never
@@ -227,7 +212,7 @@ async function describeOffer(env, o, withReady = true) {
   return { id: o.id, status: open ? "open" : o.status === "open" ? "expired" : o.status,
     maker_gives: o.makerGivesUsdc ? `${usdc} USDC` : `${tok} ${t.sym}`, maker_wants: o.makerGivesUsdc ? `${tok} ${t.sym}` : `${usdc} USDC`,
     price_usdc_per_token: Number(tok) ? +(Number(usdc) / Number(tok)).toPrecision(8) : null,
-    token: { address: o.token, symbol: t.sym, decimals: t.dec, listed_on_chord: t.listed, ...(t.listed ? {} : { warning: "Not on Chord's token list: check the address, and run chord_token_check." }) },
+    token: { address: o.token, symbol: t.sym, decimals: t.dec, listed_on_chord: t.listed, ...(t.listed ? {} : { warning: [nameWarning(o.token, t.raw), "Not on Chord's token list: check the address, and run chord_token_check."].filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1)).join(". ") }) },
     maker: o.maker, private_taker: o.taker === "0x0000000000000000000000000000000000000000" ? null : o.taker,
     expires: o.expiresAt ? new Date(o.expiresAt * 1000).toISOString() : null, fee_pct: o.feeBps / 100,
     fillable_now: ready, ...(ready === false ? { why_not: "The maker no longer has the balance or approval for this offer, so a fill would fail." } : {}),
@@ -495,11 +480,15 @@ const TOOLS = [
   },
   {
     name: "chord_token_check",
-    description: "Safety check of any Arc token's code, the same check Chord's site runs on unlisted tokens: upgradeable proxy, owner powers (mint, pause, block wallets, change a tax, cap wallets, switch trading off) and a live transfer tax (which Chord refuses). Follows minimal clones to the real code. For Argus launchpad tokens it also reads which kind it is, its buy/sell tax on pool trades and what the creator can still change. Facts, not a rating. Read-only.",
-    inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc" } }, required: ["token"] },
+    description: "Is this Arc token safe, and is it really the one its name says? Warns when a name copies a listed token or a launch people are waiting for (send \"VAR\" to ask about Variational's token). Then a safety check of the token's code, the same check Chord's site runs on unlisted tokens: upgradeable proxy, owner powers (mint, pause, block wallets, change a tax, cap wallets, switch trading off) and a live transfer tax (which Chord refuses). Follows minimal clones to the real code. For Argus launchpad tokens it also reads which kind it is, its buy/sell tax on pool trades and what the creator can still change. Facts, not a rating. Read-only.",
+    inputSchema: { type: "object", properties: { token: { type: "string", description: "Token address on Arc, or VAR to ask about Variational's launch" } }, required: ["token"] },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async run({ token }, env) {
-      if (!isAddr(token)) throw new Error("token must be a 0x address");
+      if (!isAddr(token)) {
+        const L = launchStatus(token);
+        if (L) return L;
+        throw new Error("token must be a 0x address");
+      }
       const a = token.toLowerCase(), meta = await tokenMeta(env, a);
       const c = await findCode((m, p) => rpc(env, m, p), a);
       if (!c) return { token: a, verdict: "no contract at this address" };
@@ -517,7 +506,9 @@ const TOOLS = [
         if (!sels.has(x)) continue;
         try { const v = BigInt((await call(env, a, "0x" + x)).slice(0, 66)); if (v > 0n && v < 10n ** 6n) { tax = "0x" + x; break; } } catch {}
       }
-      const flags = [...(tax ? ["charges a transfer tax, so a Chord trade with it will fail"] : []), ...(upgradeable ? ["upgradeable: its code can be replaced"] : upgradeable === null ? ["a proxy: its real code is in another contract that we couldn't find, so it may be replaceable"] : []),
+      // Its name, against Chord's list and launches people are waiting for (such as Variational's VAR).
+      const imitates = meta.listed ? null : nameWarning(a, meta.raw, decodeString(await call(env, a, "0x06fdde03").catch(() => "0x"), true) || "");
+      const flags = [...(imitates ? [imitates] : []), ...(tax ? ["charges a transfer tax, so a Chord trade with it will fail"] : []), ...(upgradeable ? ["upgradeable: its code can be replaced"] : upgradeable === null ? ["a proxy: its real code is in another contract that we couldn't find, so it may be replaceable"] : []),
         ...powers.map(p => "its owner, or an account with that role, can " + p)];
       return { token: a, symbol: meta.sym, listed_on_chord: meta.listed, owner: owner && !renounced ? owner : renounced ? "renounced" : null,
         upgradeable, ...(implementation && !clone ? { implementation } : {}),
@@ -765,6 +756,7 @@ export default {
   async fetch(req, env0, ctx) {
     const url = new URL(req.url);
     // Crescent page helpers (Workers AI): own CORS, answered before the general OPTIONS reply.
+    if (url.pathname === "/crescent/swap") return crescentSwap(req, env0);
     if (url.pathname.startsWith("/crescent/")) return crescentAI(req, env0, url, ctx);
     const env = Object.assign(Object.create(env0), { COUNTRY: (req.cf && req.cf.country) || null });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
