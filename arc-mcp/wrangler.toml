@@ -25,4 +25,4 @@ binding = "AI"
 # Crescent Swap (chordotc.com/crescent/swap/): "test" works only on links with ?swap=test, "yes" for everyone.
 # It also needs the ZEROX_API_KEY secret; without it swaps are off.
 [vars]
-SWAP_ON = "test"
+SWAP_ON = "yes"

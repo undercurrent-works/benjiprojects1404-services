@@ -14,8 +14,8 @@ export const FEE_BPS = 50; // 0.5%
 export const FEE_TO = "0xc3fc2a5d1e7e2f5d597be891e4bc36f117d9d4b6"; // Chord Treasury Safe (2 of 3) on Arc
 const CHAIN = 5042;
 export const PAY = ["USDC", "EURC"];
-// Listed on Chord and with real liquidity in public pools (checked 30 Dec 2026). MXNB, QCAD, KRW1, AUDF and BRLA have too little.
-export const SWAPPABLE = ["USDC", "EURC", "WETH", "cirBTC", "XAUm", "LINK", "VIRTUAL", "ARGUS", "ARCUS", "GBPA", "ZARU"];
+// Listed on Chord and with real liquidity in public pools (checked 30 Dec 2026). MXNB, QCAD, KRW1, AUDF and BRLA have too little; 0x has no route for LINK.
+export const SWAPPABLE = ["USDC", "EURC", "WETH", "cirBTC", "XAUm", "VIRTUAL", "ARGUS", "ARCUS", "GBPA", "ZARU"];
 // 0x's AllowanceHolder: the only contract a visitor is ever asked to approve.
 export const HOLDER = "0x0000000000001ff3684f28c67538d4d072c22734";
 // The same places as the Chord desk: the US, the UK, mainland China and the embargoed countries.
