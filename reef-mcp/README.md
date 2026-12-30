@@ -16,7 +16,7 @@ Free, no key. Read-and-prepare only: it never signs or sends; actions come back 
 | `nodal_route` | Best route across Nodal's exchanges |
 | `handshake_offers` | Open Handshake v4.1 offers, or one by id |
 | `chain_status` | Latest block and age, which public RPCs answer, gas price |
-| `reef_prepare` | Pre-filled link + steps + rough gas for swap, nodal_swap, add/remove liquidity, fill/create offer, lock |
+| `reef_prepare` | Pre-filled link + steps + rough gas for swap, nodal_swap, add/remove liquidity, fill/create offer, limit order (your price, filled by another trader), lock |
 
 ## Develop and deploy
 

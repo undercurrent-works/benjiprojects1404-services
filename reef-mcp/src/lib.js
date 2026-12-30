@@ -64,6 +64,17 @@ export const linkAddLiquidity = (token) => `${SITES.reef}/?add=${token}`;
 export const linkPools = () => `${SITES.reef}/#pools`;
 export const linkOffer = (id) => `${SITES.handshake}/#c=4.1&offer=${Number(id)}`;
 export const linkHandshake = () => `${SITES.handshake}/`;
+// A limit order on Reef is a Handshake offer: this is the link Reef's own Limit tab makes. side "buy" gives BDAG, "sell"
+// gives the token. Whole-number maths, so the amounts on Handshake are exactly amount and amount x price.
+export function limitOrder(side, amount, price, dec) {
+  if (side !== "buy" && side !== "sell") throw new Error("side must be buy or sell");
+  const token = toUnits(amount, dec), px = toUnits(price, 18), one = 10n ** BigInt(dec);
+  // What you pay rounds up and what you get rounds down, by less than a millionth of a millionth of a BDAG.
+  const bdag = side === "buy" ? (token * px + one - 1n) / one : (token * px) / one;
+  if (bdag <= 0n) throw new Error("that amount and price come to less than Handshake can use");
+  return { token, bdag };
+}
+export const linkLimit = (address, side, tokenText, bdagText) => `${SITES.handshake}/#new&${new URLSearchParams({ t: address, g: side === "buy" ? "bdag" : "token", b: bdagText, a: tokenText })}`;
 export const linkLock = (token) => `${SITES.reef}/lock/${token ? "?token=" + token : ""}`;
 
 export const STATUS = ["None", "Open", "Filled", "Cancelled"];

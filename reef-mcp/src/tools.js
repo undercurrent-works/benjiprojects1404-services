@@ -1,7 +1,7 @@
 // The Reef MCP tools. Read-and-prepare only: every tool reads public chain 1404 data or builds a link that fills in
 // Reef, Nodal or Handshake for the person to check and confirm in their own wallet.
 import { ADDR, IF, EXPLORER, KITCHEN_FACTORIES, RPCS, batch, ethCall, decode, one, api, pairs, explorer, rpcHeights } from "./chain.js";
-import { isAddr, toUnits, fromUnits, plain, num, priceImpactPct, depth, round, fmtNum, linkSwap, linkAddLiquidity, linkPools, linkOffer, linkHandshake, linkLock, STATUS, GAS_UNITS } from "./lib.js";
+import { isAddr, toUnits, fromUnits, plain, num, priceImpactPct, depth, round, fmtNum, linkSwap, linkAddLiquidity, linkPools, linkOffer, linkHandshake, linkLimit, limitOrder, linkLock, STATUS, GAS_UNITS } from "./lib.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const BURN = new Set([ZERO, "0x000000000000000000000000000000000000dead"]);
@@ -397,7 +397,7 @@ async function chainStatus() {
     advice: state === "stalled" ? "No new block for a few minutes: transactions will wait. Better not to trade until blocks resume." : state === "down" ? "No public node is answering." : state === "degraded" ? "Only one node is answering; results may be stale." : "Chain looks healthy." };
 }
 
-async function prepare({ action, from, to, amount, token, offer_id }) {
+async function prepare({ action, from, to, amount, token, offer_id, side, price }) {
   const gp = await one("eth_gasPrice", []).catch(() => null);
   const gas = (k) => (gp ? `about ${fmtNum((Number(BigInt(gp)) * GAS_UNITS[k]) / 1e18, 8)} BDAG in gas` : "gas: tiny on chain 1404");
   const sign = "Nothing is signed or sent: the link opens the app with the form filled in. Check it, then confirm in your own wallet.";
@@ -424,12 +424,29 @@ async function prepare({ action, from, to, amount, token, offer_id }) {
     }
     case "create_offer":
       return { action, url: linkHandshake(), steps: ["Open Handshake and connect your wallet", "Choose what you give and what you want, the amounts, and optionally a private taker and expiry", "Your side stays in your wallet (covered by an approval) until someone fills", "Share the offer link it gives you"], estimated_cost: gas("create_offer"), safety: sign };
+    case "limit_order": {
+      const t = await resolveToken(token); if (t.native || t.address === ADDR.WBDAG) throw new Error("token is the one you want to buy or sell for BDAG, e.g. REEF");
+      const o = limitOrder(side, amount, price, t.decimals), tok = plain(o.token, t.decimals), bdag = plain(o.bdag, 18);
+      // The pool's price now, so the person can see how far away their price is. No pool, or no answer: left out.
+      const pool = await (async () => {
+        const [pair] = await getPairs([[t.address, ADDR.WBDAG]]); if (!pair) return null;
+        const [rv] = await reserves([pair]), [rB, rT] = rv.token0 === ADDR.WBDAG ? [rv.r0, rv.r1] : [rv.r1, rv.r0];
+        const now = num(rB, 18) / num(rT, t.decimals); return now > 0 && Number.isFinite(now) ? now : null;
+      })().catch(() => null);
+      const off = pool ? (Number(price) / pool - 1) * 100 : null, worse = off !== null && (side === "buy" ? off > 0.5 : off < -0.5);
+      return { action, you_give: side === "buy" ? `${bdag} BDAG` : `${tok} ${t.symbol}`, you_get: side === "buy" ? `${tok} ${t.symbol}` : `${bdag} BDAG`,
+        limit_price: `1 ${t.symbol} = ${price} BDAG`, ...(pool ? { pool_price_now: `1 ${t.symbol} ≈ ${fmtNum(pool, 8)} BDAG`, your_price_vs_pool: `${Math.abs(off) < 0.05 ? "the same" : `${Math.abs(off).toFixed(1)}% ${off > 0 ? "above" : "below"}`}` } : {}),
+        ...(worse ? { warning: side === "buy" ? "This price is above the pool's: a plain swap on Reef buys it cheaper right now." : "This price is below the pool's: a plain swap on Reef sells it for more right now." } : {}),
+        url: linkLimit(t.address, side, tok, bdag), steps: ["Open the link: Handshake opens with both amounts filled in", "Check them and connect your wallet on chain 1404", ...(side === "sell" ? [`Approve ${t.symbol} for the exact amount if asked`] : ["Handshake turns your BDAG into WBDAG in one click if needed (always 1 for 1), then approve the exact amount"]), "Press Create offer and confirm"],
+        how_it_fills: "Another trader has to take it. It doesn't fill by itself when the pool reaches this price, and it may never fill. It stays open until you cancel it, unless you pick an end date. Handshake's fee is shown before you sign.",
+        estimated_cost: gas("create_offer"), safety: sign };
+    }
     case "lock": {
       const t = token ? await resolveToken(token).catch(() => null) : null;
       const addr = t && !t.native ? t.address : isAddr(token) ? lc(token) : null;
       return { action, url: linkLock(addr), steps: ["Open Reef Lock", "Pick the LP or token and the amount", "Choose an unlock date (30 days to 10 years); the lock can be extended but never shortened", "Approve, then confirm"], estimated_cost: gas("lock"), safety: sign };
     }
-    default: throw new Error("action must be one of: swap, nodal_swap, add_liquidity, remove_liquidity, fill_offer, create_offer, lock");
+    default: throw new Error("action must be one of: swap, nodal_swap, add_liquidity, remove_liquidity, fill_offer, create_offer, limit_order, lock");
   }
 }
 
@@ -453,7 +470,7 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { id: { type: "integer", description: "One offer by number (optional)" }, token: tokenProp("Only offers for this token (optional)"), limit: { type: "integer", minimum: 1, maximum: 50 }, include_closed: { type: "boolean", description: "Also show filled, cancelled and expired offers" } } }, annotations: RO, run: handshakeOffers },
   { name: "chain_status", description: "Is BlockDAG chain 1404 (community side) healthy right now? Latest block and how long ago it was made, which public nodes answer and how far behind each is, and the gas price. Check this before acting if anything looks stuck.",
     inputSchema: { type: "object", properties: {} }, annotations: RO, run: chainStatus },
-  { name: "reef_prepare", description: "Prepare an action as a link that opens Reef, Nodal or Handshake with everything filled in, plus the steps and a rough gas cost. Actions: swap (Reef), nodal_swap, add_liquidity, remove_liquidity, fill_offer (Handshake), create_offer (Handshake), lock (Reef Lock). Never signs or sends: the person confirms in their own wallet.",
-    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["swap", "nodal_swap", "add_liquidity", "remove_liquidity", "fill_offer", "create_offer", "lock"] }, from: tokenProp("swap: token you pay"), to: tokenProp("swap: token you get"), amount: { type: "string", description: "swap: amount of `from`" }, token: tokenProp("add/remove liquidity or lock: the token (or LP address for lock)"), offer_id: { type: "integer", description: "fill_offer: Handshake offer number" } }, required: ["action"] },
+  { name: "reef_prepare", description: "Prepare an action as a link that opens Reef, Nodal or Handshake with everything filled in, plus the steps and a rough gas cost. Actions: swap (Reef), nodal_swap, add_liquidity, remove_liquidity, fill_offer (Handshake), create_offer (Handshake), limit_order (buy or sell a token at your own price in BDAG, posted as a Handshake offer that another trader fills), lock (Reef Lock). Never signs or sends: the person confirms in their own wallet.",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["swap", "nodal_swap", "add_liquidity", "remove_liquidity", "fill_offer", "create_offer", "limit_order", "lock"] }, from: tokenProp("swap: token you pay"), to: tokenProp("swap: token you get"), amount: { type: "string", description: "swap: amount of `from`. limit_order: how much of `token` to buy or sell" }, side: { type: "string", enum: ["buy", "sell"], description: "limit_order: buy or sell `token`" }, price: { type: "string", description: "limit_order: your price, in BDAG for one token, e.g. 195.5" }, token: tokenProp("limit_order, add/remove liquidity or lock: the token (or LP address for lock)"), offer_id: { type: "integer", description: "fill_offer: Handshake offer number" } }, required: ["action"] },
     annotations: { readOnlyHint: true, openWorldHint: false }, run: prepare },
 ];
