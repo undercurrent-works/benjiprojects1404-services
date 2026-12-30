@@ -1,372 +1,51 @@
 {
   "about": "What changed on the Undercurrent Works apps for BlockDAG (chain 1404): Reef, Nodal, Handshake, the Kitchen and Reef Sonar. Edit this file, then run: node updates/build.mjs",
   "now": [
-    {
-      "app": "reef",
-      "status": "Beta, not independently audited",
-      "facts": [
-        "Uniswap V2 style DEX. Anyone can open a pool.",
-        "Pool fee: 0.30%"
-      ],
-      "contracts": {
-        "Router": "0xbd6fbA41Ab84292163A599510a12d6Bf8B7CCc76",
-        "Factory": "0x9603042044b6B1A1637c508F731ba01219142239"
-      }
-    },
-    {
-      "app": "nodal",
-      "status": "Beta, not independently audited",
-      "facts": [
-        "Compares Reef and DAGX, and shows an open Handshake offer when one covers the pair.",
-        "Routing fee: 0%. Limit: 1,000,000 BDAG per trade"
-      ],
-      "contracts": {
-        "Router (since 27 Dec 2026)": "0xA94718d1C312DC741f2D6eEb27eC037615439662"
-      }
-    },
-    {
-      "app": "handshake",
-      "status": "Beta, not independently audited",
-      "facts": [
-        "Version 4.1. The maker's funds stay in their wallet until the offer is filled.",
-        "Fee: 0.25% of the BDAG side. Limit: 1,000,000 BDAG per offer"
-      ],
-      "contracts": {
-        "Handshake v4.1 (since 24 Nov 2026)": "0xDf55Ac60F6436CD06b221b4Fd7252990EFC5C040"
-      }
-    },
-    {
-      "app": "kitchen",
-      "status": "Beta, not independently audited",
-      "facts": [
-        "Makes a token and its Reef pool in one transaction. The starting liquidity is locked forever.",
-        "Cost: 5,000 BDAG, plus at least 10,000 BDAG that goes into the pool"
-      ],
-      "contracts": {
-        "Kitchen on BlockDAG": "0xF30f5E4f46AcAE803815B82CfEC5CD8Fc77eF394"
-      }
-    }
+    {"app": "reef", "status": "Beta, not independently audited", "facts": ["Uniswap V2 style DEX. Anyone can open a pool.", "Pool fee: 0.30%"], "contracts": {"Router": "0xbd6fbA41Ab84292163A599510a12d6Bf8B7CCc76", "Factory": "0x9603042044b6B1A1637c508F731ba01219142239"}},
+    {"app": "nodal", "status": "Beta, not independently audited", "facts": ["Compares Reef and DAGX, and shows an open Handshake offer when one covers the pair.", "Routing fee: 0%. Limit: 1,000,000 BDAG per trade"], "contracts": {"Router (since 27 Dec 2026)": "0xA94718d1C312DC741f2D6eEb27eC037615439662"}},
+    {"app": "handshake", "status": "Beta, not independently audited", "facts": ["Version 4.1. The maker's funds stay in their wallet until the offer is filled.", "Fee: 0.25% of the BDAG side. Limit: 1,000,000 BDAG per offer"], "contracts": {"Handshake v4.1 (since 24 Nov 2026)": "0xDf55Ac60F6436CD06b221b4Fd7252990EFC5C040"}},
+    {"app": "kitchen", "status": "Beta, not independently audited", "facts": ["Makes a token and its Reef pool in one transaction. The starting liquidity is locked forever.", "Cost: 5,000 BDAG, plus at least 10,000 BDAG that goes into the pool"], "contracts": {"Kitchen on BlockDAG": "0xF30f5E4f46AcAE803815B82CfEC5CD8Fc77eF394"}}
   ],
   "updates": [
-    {
-      "date": "2026-12-30",
-      "app": "all",
-      "kind": "New",
-      "title": "Add BlockDAG to your wallet with one button",
-      "text": "Open the RPC window on Reef, Nodal, Handshake or the Kitchen and press Add BlockDAG to my wallet. It shows when your browser has a wallet; on a phone, open the site inside your wallet app.",
-      "url": "https://reefdex.fyi/app/?rpcs=1"
-    },
-    {
-      "date": "2026-12-30",
-      "app": "handshake",
-      "kind": "New",
-      "title": "Bring back an offer whose approval was removed",
-      "text": "If your wallet's approval is gone, your offer can't be filled. It now has an Approve again button, and removing an approval that backs an open offer asks you first.",
-      "url": "https://handshakeotc.fyi/desk/"
-    },
-    {
-      "date": "2026-12-30",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "A new look, a new logo, and orders from the home page",
-      "text": "Write your token's name, ticker and supply on the ticket, and the cook page opens with it filled in. The contracts didn't change.",
-      "url": "https://cookedmeme.fyi/"
-    },
-    {
-      "date": "2026-12-30",
-      "app": "reef",
-      "kind": "Fix",
-      "title": "New pools that got stuck can be opened",
-      "text": "Someone could send a little of one token to an empty pool, and adding the first liquidity then failed. The Pools tab now sees this and corrects it.",
-      "url": "https://reefdex.fyi/app/#pools"
-    },
-    {
-      "date": "2026-12-30",
-      "app": "reef",
-      "kind": "New",
-      "title": "AI assistants can prepare a limit order",
-      "text": "Reef MCP 0.2.0 fills in the order as a Handshake offer. You still check it and sign it yourself.",
-      "url": "https://reefdex.fyi/mcp/"
-    },
-    {
-      "date": "2026-12-28",
-      "app": "all",
-      "kind": "New",
-      "title": "Connect a phone wallet",
-      "text": "Reef, Nodal, Handshake and the Kitchen now work with WalletConnect: scan a code with your phone wallet.",
-      "url": "https://reefdex.fyi/app/"
-    },
-    {
-      "date": "2026-12-27",
-      "app": "nodal",
-      "kind": "New",
-      "title": "Nodal compares two DEXs",
-      "text": "DAGX joins Reef, on a new router owned by the 2-of-3 multisig. The old router is paused.",
-      "url": "https://nodaldex.fyi/"
-    },
-    {
-      "date": "2026-12-27",
-      "app": "handshake",
-      "kind": "New",
-      "title": "Counter-offers and end dates",
-      "text": "Suggest your own price on any offer, choose when yours ends, and see recent trades without a wallet.",
-      "url": "https://handshakeotc.fyi/desk/"
-    },
-    {
-      "date": "2026-12-27",
-      "app": "sonar",
-      "kind": "New",
-      "title": "Your own alerts on Telegram",
-      "text": "Follow a token, a wallet or a price, and get a message when something happens. It also tells you when your Handshake offer is filled.",
-      "url": "https://reefdex.fyi/alerts/"
-    },
-    {
-      "date": "2026-12-27",
-      "app": "reef",
-      "kind": "New",
-      "title": "Handshake offers next to the pool's price",
-      "text": "When someone has an open offer for your pair, the Swap card shows what it pays for the same amount.",
-      "url": "https://reefdex.fyi/app/"
-    },
-    {
-      "date": "2026-12-26",
-      "app": "reef",
-      "kind": "New",
-      "title": "A page and a picture for every token",
-      "text": "Look up any token by name: price, chart, trades and safety checks. A shared link shows that token's own picture.",
-      "url": "https://reefdex.fyi/token/"
-    },
-    {
-      "date": "2026-12-25",
-      "app": "reef",
-      "kind": "Better",
-      "title": "Token check finds every kind of proxy",
-      "text": "A proxy is a contract whose code can be swapped later. Hidden code is now a red flag. Same check on Nodal and Reef MCP.",
-      "url": "https://reefdex.fyi/token/"
-    },
-    {
-      "date": "2026-12-25",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "New Year promo, with easier rules",
-      "text": "Cook a token by 31 January 2027 and earn up to 30 REEF back if people pick it up.",
-      "url": "https://cookedmeme.fyi/promo/"
-    },
-    {
-      "date": "2026-12-25",
-      "app": "reef",
-      "kind": "New",
-      "title": "SHARK for REEF holders",
-      "text": "15 wallets got a share of 10,000,000 SHARK. Every transaction is listed.",
-      "url": "https://reefdex.fyi/reef/"
-    },
-    {
-      "date": "2026-12-22",
-      "app": "nodal",
-      "kind": "Security",
-      "title": "Nodal's BDAG limit covers every step of a trade",
-      "text": "Fixed on a new router after a ReefGuard report. That router was replaced again on 27 December.",
-      "url": "https://reefdex.fyi/reefguard/"
-    },
-    {
-      "date": "2026-12-22",
-      "app": "handshake",
-      "kind": "Better",
-      "title": "Easier desk",
-      "text": "Token search, a choice of buying or selling, and a summary before you fill an offer.",
-      "url": "https://handshakeotc.fyi/desk/"
-    },
-    {
-      "date": "2026-12-21",
-      "app": "all",
-      "kind": "Security",
-      "title": "Safety checks never guess",
-      "text": "If a node doesn't answer, the token check and the approvals check say so, and never show a half-finished check as all clear. From ReefGuard reports.",
-      "url": "https://reefdex.fyi/reefguard/"
-    },
-    {
-      "date": "2026-12-20",
-      "app": "all",
-      "kind": "Security",
-      "title": "Stronger site protection",
-      "text": "Other sites can't show our apps inside their own page, and the wallet code is served from our own sites.",
-      "url": "https://reefdex.fyi/reefguard/"
-    },
-    {
-      "date": "2026-12-18",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "First buyers on token pages",
-      "text": "See which wallets bought a token in its first five seconds. You can also tip the token's creator.",
-      "url": "https://cookedmeme.fyi/"
-    },
-    {
-      "date": "2026-12-15",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "Hottest this week",
-      "text": "Kitchen tokens ranked by how many different wallets bought them.",
-      "url": "https://cookedmeme.fyi/#hot"
-    },
-    {
-      "date": "2026-12-14",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "Token profiles and community takeovers",
-      "text": "Creators can add a description and links. If a creator goes quiet for 30 days, a wallet holding at least 2% can ask to run the profile.",
-      "url": "https://cookedmeme.fyi/profile/"
-    },
-    {
-      "date": "2026-12-14",
-      "app": "sonar",
-      "kind": "New",
-      "title": "Chain 1404 scoreboard",
-      "text": "Real use of the chain, day by day, counted the same way for every app.",
-      "url": "https://reefdex.fyi/scoreboard/"
-    },
-    {
-      "date": "2026-12-13",
-      "app": "all",
-      "kind": "New",
-      "title": "Your approvals",
-      "text": "Check which of our contracts can still move your tokens, and turn that off. On Reef, Nodal and Handshake.",
-      "url": "https://nodaldex.fyi/"
-    },
-    {
-      "date": "2026-12-11",
-      "app": "reef",
-      "kind": "New",
-      "title": "Add liquidity with one token",
-      "text": "Reef splits it for you, with no new contract.",
-      "url": "https://reefdex.fyi/app/#pools"
-    },
-    {
-      "date": "2026-12-05",
-      "app": "reef",
-      "kind": "New",
-      "title": "Reef Terminal",
-      "text": "A live list of every Reef token, with charts, trades, and warnings for crashed or drained pools.",
-      "url": "https://reefdex.fyi/app/#terminal"
-    },
-    {
-      "date": "2026-12-05",
-      "app": "sonar",
-      "kind": "New",
-      "title": "Reef Sonar",
-      "text": "Alerts from chain 1404 on Telegram: new pools, large trades and more.",
-      "url": "https://reefdex.fyi/alerts/"
-    },
-    {
-      "date": "2026-12-04",
-      "app": "reef",
-      "kind": "New",
-      "title": "Reef MCP and token logos",
-      "text": "AI assistants can read Reef, Nodal and Handshake. Token logos show across the apps.",
-      "url": "https://reefdex.fyi/mcp/"
-    },
-    {
-      "date": "2026-11-29",
-      "app": "all",
-      "kind": "Security",
-      "title": "ReefGuard bug bounty",
-      "text": "People who find bugs in our apps are paid in SHARK, and every reward is listed.",
-      "url": "https://reefdex.fyi/reefguard/"
-    },
-    {
-      "date": "2026-11-28",
-      "app": "reef",
-      "kind": "New",
-      "title": "The new Reef app, with a Limit tab",
-      "text": "Swap, Pools, Launch and Partners in one app. Limit orders are posted as Handshake offers.",
-      "url": "https://reefdex.fyi/app/"
-    },
-    {
-      "date": "2026-11-24",
-      "app": "handshake",
-      "kind": "Security",
-      "title": "Handshake v4.1",
-      "text": "Fixes from two security scans, on a new contract owned by the 2-of-3 multisig. This is the current version.",
-      "url": "https://handshakeotc.fyi/how-it-works/"
-    },
-    {
-      "date": "2026-11-20",
-      "app": "reef",
-      "kind": "New",
-      "title": "Reef Pay invoices",
-      "text": "Payment links with line items, due dates and a paid badge.",
-      "url": "https://reefdex.fyi/pay/"
-    },
-    {
-      "date": "2026-11-19",
-      "app": "handshake",
-      "kind": "New",
-      "title": "Handshake v4 never holds funds",
-      "text": "Offers stay in the maker's wallet until they're filled, and both sides settle in one transaction.",
-      "url": "https://handshakeotc.fyi/how-it-works/"
-    },
-    {
-      "date": "2026-11-19",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "The Kitchen on Base",
-      "text": "The same token maker on Base, with the pool on Uniswap.",
-      "url": "https://cookedmeme.fyi/cook/#base"
-    },
-    {
-      "date": "2026-11-16",
-      "app": "reef",
-      "kind": "New",
-      "title": "Reef Lock",
-      "text": "Lock liquidity or any token for 30 days to 10 years. Nobody can unlock early, including us.",
-      "url": "https://reefdex.fyi/lock/"
-    },
-    {
-      "date": "2026-11-15",
-      "app": "kitchen",
-      "kind": "New",
-      "title": "The Kitchen opens",
-      "text": "Make a token and its Reef pool in one transaction, with no code.",
-      "url": "https://cookedmeme.fyi/"
-    },
-    {
-      "date": "2026-10-11",
-      "app": "handshake",
-      "kind": "New",
-      "title": "Share links and price checks",
-      "text": "Link straight to an offer, compare it with Reef's price, and show offers on any website.",
-      "url": "https://handshakeotc.fyi/"
-    },
-    {
-      "date": "2026-10-02",
-      "app": "reef",
-      "kind": "Security",
-      "title": "Security review published",
-      "text": "Our own review, with every contract matched to its source on the chain. It isn't an independent audit.",
-      "url": "https://undercurrent-works.pages.dev/security-review/"
-    },
-    {
-      "date": "2026-10-01",
-      "app": "reef",
-      "kind": "New",
-      "title": "Reef is live on chain 1404",
-      "text": "Open pools and swaps, with a 0.30% fee.",
-      "url": "https://reefdex.fyi/"
-    },
-    {
-      "date": "2026-10-01",
-      "app": "handshake",
-      "kind": "New",
-      "title": "Handshake is live on chain 1404",
-      "text": "The first version, with beta limits.",
-      "url": "https://handshakeotc.fyi/"
-    },
-    {
-      "date": "2026-09-30",
-      "app": "nodal",
-      "kind": "New",
-      "title": "Nodal routes through Reef",
-      "text": "Nodal's first source of liquidity on chain 1404.",
-      "url": "https://nodaldex.fyi/"
-    }
+    {"date": "2026-12-30", "app": "all", "kind": "New", "title": "Add BlockDAG to your wallet with one button", "text": "Open the RPC window on Reef, Nodal, Handshake or the Kitchen and press Add BlockDAG to my wallet. It shows when your browser has a wallet; on a phone, open the site inside your wallet app.", "url": "https://reefdex.fyi/app/?rpcs=1"},
+    {"date": "2026-12-30", "app": "handshake", "kind": "New", "title": "Bring back an offer whose approval was removed", "text": "If your wallet's approval is gone, your offer can't be filled. It now has an Approve again button, and removing an approval that backs an open offer asks you first.", "url": "https://handshakeotc.fyi/desk/"},
+    {"date": "2026-12-30", "app": "kitchen", "kind": "New", "title": "A new look, a new logo, and orders from the home page", "text": "Write your token's name, ticker and supply on the ticket, and the cook page opens with it filled in. The contracts didn't change.", "url": "https://cookedmeme.fyi/"},
+    {"date": "2026-12-30", "app": "reef", "kind": "Fix", "title": "New pools that got stuck can be opened", "text": "Someone could send a little of one token to an empty pool, and adding the first liquidity then failed. The Pools tab now sees this and corrects it.", "url": "https://reefdex.fyi/app/#pools"},
+    {"date": "2026-12-30", "app": "reef", "kind": "New", "title": "AI assistants can prepare a limit order", "text": "Reef MCP 0.2.0 fills in the order as a Handshake offer. You still check it and sign it yourself.", "url": "https://reefdex.fyi/mcp/"},
+    {"date": "2026-12-28", "app": "all", "kind": "New", "title": "Connect a phone wallet", "text": "Reef, Nodal, Handshake and the Kitchen now work with WalletConnect: scan a code with your phone wallet.", "url": "https://reefdex.fyi/app/"},
+    {"date": "2026-12-27", "app": "nodal", "kind": "New", "title": "Nodal compares two DEXs", "text": "DAGX joins Reef, on a new router owned by the 2-of-3 multisig. The old router is paused.", "url": "https://nodaldex.fyi/"},
+    {"date": "2026-12-27", "app": "handshake", "kind": "New", "title": "Counter-offers and end dates", "text": "Suggest your own price on any offer, choose when yours ends, and see recent trades without a wallet.", "url": "https://handshakeotc.fyi/desk/"},
+    {"date": "2026-12-27", "app": "sonar", "kind": "New", "title": "Your own alerts on Telegram", "text": "Follow a token, a wallet or a price, and get a message when something happens. It also tells you when your Handshake offer is filled.", "url": "https://reefdex.fyi/alerts/"},
+    {"date": "2026-12-27", "app": "reef", "kind": "New", "title": "Handshake offers next to the pool's price", "text": "When someone has an open offer for your pair, the Swap card shows what it pays for the same amount.", "url": "https://reefdex.fyi/app/"},
+    {"date": "2026-12-26", "app": "reef", "kind": "New", "title": "A page and a picture for every token", "text": "Look up any token by name: price, chart, trades and safety checks. A shared link shows that token's own picture.", "url": "https://reefdex.fyi/token/"},
+    {"date": "2026-12-25", "app": "reef", "kind": "Better", "title": "Token check finds every kind of proxy", "text": "A proxy is a contract whose code can be swapped later. Hidden code is now a red flag. Same check on Nodal and Reef MCP.", "url": "https://reefdex.fyi/token/"},
+    {"date": "2026-12-25", "app": "kitchen", "kind": "New", "title": "New Year promo, with easier rules", "text": "Cook a token by 31 January 2027 and earn up to 30 REEF back if people pick it up.", "url": "https://cookedmeme.fyi/promo/"},
+    {"date": "2026-12-25", "app": "reef", "kind": "New", "title": "SHARK for REEF holders", "text": "15 wallets got a share of 10,000,000 SHARK. Every transaction is listed.", "url": "https://reefdex.fyi/reef/"},
+    {"date": "2026-12-22", "app": "nodal", "kind": "Security", "title": "Nodal's BDAG limit covers every step of a trade", "text": "Fixed on a new router after a ReefGuard report. That router was replaced again on 27 December.", "url": "https://reefdex.fyi/reefguard/"},
+    {"date": "2026-12-22", "app": "handshake", "kind": "Better", "title": "Easier desk", "text": "Token search, a choice of buying or selling, and a summary before you fill an offer.", "url": "https://handshakeotc.fyi/desk/"},
+    {"date": "2026-12-21", "app": "all", "kind": "Security", "title": "Safety checks never guess", "text": "If a node doesn't answer, the token check and the approvals check say so, and never show a half-finished check as all clear. From ReefGuard reports.", "url": "https://reefdex.fyi/reefguard/"},
+    {"date": "2026-12-20", "app": "all", "kind": "Security", "title": "Stronger site protection", "text": "Other sites can't show our apps inside their own page, and the wallet code is served from our own sites.", "url": "https://reefdex.fyi/reefguard/"},
+    {"date": "2026-12-18", "app": "kitchen", "kind": "New", "title": "First buyers on token pages", "text": "See which wallets bought a token in its first five seconds. You can also tip the token's creator.", "url": "https://cookedmeme.fyi/"},
+    {"date": "2026-12-15", "app": "kitchen", "kind": "New", "title": "Hottest this week", "text": "Kitchen tokens ranked by how many different wallets bought them.", "url": "https://cookedmeme.fyi/#hot"},
+    {"date": "2026-12-14", "app": "kitchen", "kind": "New", "title": "Token profiles and community takeovers", "text": "Creators can add a description and links. If a creator goes quiet for 30 days, a wallet holding at least 2% can ask to run the profile.", "url": "https://cookedmeme.fyi/profile/"},
+    {"date": "2026-12-14", "app": "sonar", "kind": "New", "title": "Chain 1404 scoreboard", "text": "Real use of the chain, day by day, counted the same way for every app.", "url": "https://reefdex.fyi/scoreboard/"},
+    {"date": "2026-12-13", "app": "all", "kind": "New", "title": "Your approvals", "text": "Check which of our contracts can still move your tokens, and turn that off. On Reef, Nodal and Handshake.", "url": "https://nodaldex.fyi/"},
+    {"date": "2026-12-11", "app": "reef", "kind": "New", "title": "Add liquidity with one token", "text": "Reef splits it for you, with no new contract.", "url": "https://reefdex.fyi/app/#pools"},
+    {"date": "2026-12-05", "app": "reef", "kind": "New", "title": "Reef Terminal", "text": "A live list of every Reef token, with charts, trades, and warnings for crashed or drained pools.", "url": "https://reefdex.fyi/app/#terminal"},
+    {"date": "2026-12-05", "app": "sonar", "kind": "New", "title": "Reef Sonar", "text": "Alerts from chain 1404 on Telegram: new pools, large trades and more.", "url": "https://reefdex.fyi/alerts/"},
+    {"date": "2026-12-04", "app": "reef", "kind": "New", "title": "Reef MCP and token logos", "text": "AI assistants can read Reef, Nodal and Handshake. Token logos show across the apps.", "url": "https://reefdex.fyi/mcp/"},
+    {"date": "2026-11-29", "app": "all", "kind": "Security", "title": "ReefGuard bug bounty", "text": "People who find bugs in our apps are paid in SHARK, and every reward is listed.", "url": "https://reefdex.fyi/reefguard/"},
+    {"date": "2026-11-28", "app": "reef", "kind": "New", "title": "The new Reef app, with a Limit tab", "text": "Swap, Pools, Launch and Partners in one app. Limit orders are posted as Handshake offers.", "url": "https://reefdex.fyi/app/"},
+    {"date": "2026-11-24", "app": "handshake", "kind": "Security", "title": "Handshake v4.1", "text": "Fixes from two security scans, on a new contract owned by the 2-of-3 multisig. This is the current version.", "url": "https://handshakeotc.fyi/how-it-works/"},
+    {"date": "2026-11-20", "app": "reef", "kind": "New", "title": "Reef Pay invoices", "text": "Payment links with line items, due dates and a paid badge.", "url": "https://reefdex.fyi/pay/"},
+    {"date": "2026-11-19", "app": "handshake", "kind": "New", "title": "Handshake v4 never holds funds", "text": "Offers stay in the maker's wallet until they're filled, and both sides settle in one transaction.", "url": "https://handshakeotc.fyi/how-it-works/"},
+    {"date": "2026-11-19", "app": "kitchen", "kind": "New", "title": "The Kitchen on Base", "text": "The same token maker on Base, with the pool on Uniswap.", "url": "https://cookedmeme.fyi/cook/#base"},
+    {"date": "2026-11-16", "app": "reef", "kind": "New", "title": "Reef Lock", "text": "Lock liquidity or any token for 30 days to 10 years. Nobody can unlock early, including us.", "url": "https://reefdex.fyi/lock/"},
+    {"date": "2026-11-15", "app": "kitchen", "kind": "New", "title": "The Kitchen opens", "text": "Make a token and its Reef pool in one transaction, with no code.", "url": "https://cookedmeme.fyi/"},
+    {"date": "2026-10-11", "app": "handshake", "kind": "New", "title": "Share links and price checks", "text": "Link straight to an offer, compare it with Reef's price, and show offers on any website.", "url": "https://handshakeotc.fyi/"},
+    {"date": "2026-10-02", "app": "reef", "kind": "Security", "title": "Security review published", "text": "Our own review, with every contract matched to its source on the chain. It isn't an independent audit.", "url": "https://undercurrent-works.pages.dev/security-review/"},
+    {"date": "2026-10-01", "app": "reef", "kind": "New", "title": "Reef is live on chain 1404", "text": "Open pools and swaps, with a 0.30% fee.", "url": "https://reefdex.fyi/"},
+    {"date": "2026-10-01", "app": "handshake", "kind": "New", "title": "Handshake is live on chain 1404", "text": "The first version, with beta limits.", "url": "https://handshakeotc.fyi/"},
+    {"date": "2026-09-30", "app": "nodal", "kind": "New", "title": "Nodal routes through Reef", "text": "Nodal's first source of liquidity on chain 1404.", "url": "https://nodaldex.fyi/"}
   ]
 }
