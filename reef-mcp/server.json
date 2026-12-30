@@ -3,7 +3,7 @@
   "name": "io.github.undercurrent-works/reef-mcp",
   "title": "Reef MCP (BlockDAG chain 1404)",
   "description": "BlockDAG chain 1404 for AI agents: Reef quotes, pools, positions, token checks, OTC offers.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "websiteUrl": "https://reefdex.fyi/mcp/",
   "repository": {
     "url": "https://github.com/undercurrent-works/benjiprojects1404-services",
