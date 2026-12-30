@@ -18,6 +18,7 @@ import { findPools, V4_NOTE } from "./pools.js";
 import { TOKENS } from "./tokens.js";
 import { launchStatus, nameWarning } from "./names.js";
 import { crescentSwap, SWAPPABLE } from "./crescent-swap.js";
+import { crescentBorrow, isBorrowPath } from "./crescent-borrow.js";
 import { bestRoute } from "./route.js";
 
 const SERVER = { name: "cadence", title: "Cadence (Arc MCP)", version: "0.8.7" };
@@ -768,6 +769,7 @@ export default {
     const url = new URL(req.url);
     // Crescent page helpers (Workers AI): own CORS, answered before the general OPTIONS reply.
     if (url.pathname === "/crescent/swap") return crescentSwap(req, env0);
+    if (isBorrowPath(url.pathname)) return crescentBorrow(req, env0, url);
     if (url.pathname.startsWith("/crescent/")) return crescentAI(req, env0, url, ctx);
     const env = Object.assign(Object.create(env0), { COUNTRY: (req.cf && req.cf.country) || null });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });

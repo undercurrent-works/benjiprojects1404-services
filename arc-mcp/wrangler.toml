@@ -26,3 +26,6 @@ binding = "AI"
 # It also needs the ZEROX_API_KEY secret; without it swaps are off.
 [vars]
 SWAP_ON = "yes"
+# Crescent Borrow (chordotc.com/crescent/borrow/): NOT OPEN. Before changing this: legal advice, Circle's answer on terms, the
+# CIRCLE_BORROW_KEY secret, and one small real loan opened and paid back with "test". See src/crescent-borrow.js.
+BORROW_ON = "off"
