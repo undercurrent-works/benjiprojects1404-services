@@ -1,6 +1,6 @@
 // Builds the Updates page and its feed from updates.json. Run: node updates/build.mjs
 import { readFileSync, writeFileSync } from "node:fs";
-const dir = new URL(".", import.meta.url), SITE = "https://undercurrent-works.pages.dev";
+const dir = new URL(".", import.meta.url), SITE = "https://studio.reefdex.fyi";
 const data = JSON.parse(readFileSync(new URL("updates.json", dir), "utf8"));
 const APPS = {
   reef: ["Reef", "/logos/reef.svg", "https://reefdex.fyi"], nodal: ["Nodal", "/logos/nodal.svg", "https://nodaldex.fyi"],
