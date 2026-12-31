@@ -2,7 +2,7 @@
 // Stateless JSON-RPC over HTTP at POST /mcp. Read-and-prepare only: no keys, nothing is signed or sent.
 import { TOOLS } from "./tools.js";
 
-const SERVER = { name: "reef-mcp", title: "Reef MCP (BlockDAG chain 1404)", version: "0.2.0" };
+const SERVER = { name: "reef-mcp", title: "Reef MCP (BlockDAG chain 1404)", version: "0.2.1" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const HOME = "https://reefdex.fyi/mcp/";
 const INSTRUCTIONS = "Reef MCP: live data for BlockDAG chain 1404 (the community-run side): Reef DEX quotes, pools and depth, wallet positions, token safety checks, Nodal best routes, Handshake OTC offers and chain health. " +

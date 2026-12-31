@@ -1,5 +1,6 @@
 // A pretend chain 1404, Reef API, Telegram and Discord, for tests. world: { height, rB, rT, events, swaps, ...}.
 // Optional in world: pools (default one, SHARK), logsFor(filter), balance(address, block), offer(id), lock(id), locks(pair),
+// refuses(url): this node turns down part of a batch,
 // trader (who sent every transaction), telegram(method, body) -> status.
 export const W = (n) => BigInt(n).toString(16).padStart(64, "0"), AW = (a) => a.toLowerCase().slice(2).padStart(64, "0");
 export const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba", PAIR = "0x00000000000000000000000000000000000000aa", TOKEN = "0x00000000000000000000000000000000000000bb";
@@ -47,6 +48,7 @@ export function fakeNet(world) {
       if (data === "0x18160ddd") return "0x" + W(10n ** 24n);
       return null;
     };
+    if (Array.isArray(body) && world.refuses && world.refuses(u)) return json(body.map((c, i) => (i % 3 === 1 ? { jsonrpc: "2.0", id: c.id, error: { code: -32005, message: "rate limit exceeded" } } : { jsonrpc: "2.0", id: c.id, result: one(c) })));
     return json(Array.isArray(body) ? body.map((c) => ({ jsonrpc: "2.0", id: c.id, result: one(c) })) : { jsonrpc: "2.0", id: 1, result: one(body) });
   };
   return posts;

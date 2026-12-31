@@ -63,9 +63,11 @@ async function freshRpcs() {
 export async function batch(calls) {
   if (!calls.length) return [];
   const out = [];
-  for (let i = 0; i < calls.length; i += 80) out.push(...(await batchChunk(calls.slice(i, i + 80))));
+  for (let i = 0; i < calls.length; i += 50) out.push(...(await batchChunk(calls.slice(i, i + 50)))); // the community node takes 50 at most
   return out;
 }
+// A busy node refuses some reads. That is not an answer (least of all "this contract has no such function"), so ask the next node.
+const refused = (e) => !!e && (e.code === 429 || e.code === -32005 || e.code === -32029 || /rate limit|too many requests|request limit/i.test(e.message || ""));
 async function batchChunk(calls) {
   let last;
   for (const url of await freshRpcs()) {
@@ -73,6 +75,7 @@ async function batchChunk(calls) {
       const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(calls.map((c, id) => ({ jsonrpc: "2.0", id, ...c }))), signal: AbortSignal.timeout(10000) });
       const j = await r.json();
       if (!Array.isArray(j)) throw new Error("bad batch reply");
+      if (j.some((x) => x && refused(x.error))) throw new Error("busy, some reads refused");
       const res = []; for (const x of j) res[x.id] = x.error ? null : x.result;
       return res;
     } catch (e) { last = e; }

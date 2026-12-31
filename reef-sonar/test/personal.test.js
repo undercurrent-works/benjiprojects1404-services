@@ -222,6 +222,11 @@ test("300 wallets: about 100 a minute, in batches the nodes accept", async () =>
   bal[all[250]] = 77n * e18; let text = ""; for (let i = 0; i < 3; i++) text += (await minute()).text; assert.equal((text.match(/77 BDAG came in/g) || []).length, 1); assert.ok(world);
 });
 
+test("a node that refuses part of a batch isn't believed: the next one is asked (31 Dec 2026)", async () => {
+  let no = 0; const { me, minute } = await start({ refuses: (u) => /community|england/.test(u) && ++no > 0 }); await me.say("SHARK");
+  assert.match((await minute({ rB: 110_000n * e18 }, 3600)).text, /SHARK up 10%/); assert.ok(no > 0, "the busy node was asked");
+});
+
 // ---------- the Worker's address for Telegram ----------
 test("the bot wears the channel's picture, set once", async () => {
   const env = { DB: d1(), TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@reefsonar" }, world = { height: 1000, rB: 1n, rT: 1n, events: [], swaps: [], picture: true };

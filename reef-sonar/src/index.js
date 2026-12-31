@@ -14,7 +14,7 @@ import * as H from "./history.js";
 import * as P from "./personal.js";
 import * as S from "./swell.js";
 
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -70,6 +70,8 @@ async function heights() {
 }
 let nodes = RPCS;
 const small = new Set(); // nodes that only take small batches: learned from their own answer
+// A busy node refuses some reads. That is not an answer (least of all "this contract has no such function"), so ask the next node.
+const refused = (e) => !!e && (e.code === 429 || e.code === -32005 || e.code === -32029 || /rate limit|too many requests|request limit/i.test(e.message || ""));
 async function rpc(calls, ms = 10000) {
   if (!calls.length) return [];
   let last;
@@ -83,6 +85,7 @@ async function rpc(calls, ms = 10000) {
           if (part.length > 20 && /batch/i.test((j && j.error && j.error.message) || "")) { small.add(url); continue; }
           throw new Error("bad batch reply");
         }
+        if (j.some((x) => x && refused(x.error))) throw new Error("busy, some reads refused");
         const res = Array(part.length).fill(null); for (const x of j) res[x.id] = x.error ? null : x.result; out.push(...res);
         i += part.length;
       }

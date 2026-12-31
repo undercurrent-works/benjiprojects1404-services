@@ -89,6 +89,18 @@ test("token safety: hostile burn(address,uint256) is flagged", async () => {
   const r = await run("reef_token_safety", { token: T });
   assert.equal(r.summary, "caution");
 });
+test("token safety: a busy node that refuses the owner read is not an answer (31 Dec 2026)", async () => {
+  const world = { abi: [...STD, fn("mint(address,uint256)"), fn("owner()", "view")], ownerAddr: OWNER }, well = mockFetch(world);
+  globalThis.fetch = well; const right = await run("reef_token_safety", { token: T });
+  let refusals = 0;
+  globalThis.fetch = async (url, opts) => {
+    const r = await well(url, opts); if (!RPCS.includes(String(url)) || refusals >= 3) return r;
+    const j = await r.json(), asked = [].concat(JSON.parse(opts.body)); if (!Array.isArray(j)) return new Response(JSON.stringify(j));
+    return new Response(JSON.stringify(j.map((x) => (asked[x.id] && asked[x.id].method === "eth_call" && asked[x.id].params[0].data.startsWith("0x8da5cb5b") ? (refusals++, { id: x.id, error: { code: -32005, message: "rate limit exceeded" } }) : x))));
+  };
+  const busy = await run("reef_token_safety", { token: T });
+  assert.ok(refusals > 0); assert.deepEqual(busy.checks, right.checks); assert.ok(right.checks.some((c) => /Owner can call/.test(c.text)), JSON.stringify(right.checks));
+});
 test("token safety: verified but empty ABI is not a 'Plain token'", async () => {
   globalThis.fetch = mockFetch({ abi: [] });
   const r = await run("reef_token_safety", { token: T });
