@@ -45,7 +45,7 @@
     {"date": "2026-11-16", "app": "reef", "kind": "New", "title": "Reef Lock", "text": "Lock liquidity or any token for 30 days to 10 years. Nobody can unlock early, including us.", "url": "https://reefdex.fyi/lock/"},
     {"date": "2026-11-15", "app": "kitchen", "kind": "New", "title": "The Kitchen opens", "text": "Make a token and its Reef pool in one transaction, with no code.", "url": "https://cookedmeme.fyi/"},
     {"date": "2026-10-11", "app": "handshake", "kind": "New", "title": "Share links and price checks", "text": "Link straight to an offer, compare it with Reef's price, and show offers on any website.", "url": "https://handshakeotc.fyi/"},
-    {"date": "2026-10-02", "app": "reef", "kind": "Security", "title": "Security review published", "text": "Our own review, with every contract matched to its source on the chain. It isn't an independent audit.", "url": "https://undercurrent-works.pages.dev/security-review/"},
+    {"date": "2026-10-02", "app": "reef", "kind": "Security", "title": "Security review published", "text": "Our own review, with every contract matched to its source on the chain. It isn't an independent audit.", "url": "https://studio.reefdex.fyi/security-review/"},
     {"date": "2026-10-01", "app": "reef", "kind": "New", "title": "Reef is live on chain 1404", "text": "Open pools and swaps, with a 0.30% fee.", "url": "https://reefdex.fyi/"},
     {"date": "2026-10-01", "app": "handshake", "kind": "New", "title": "Handshake is live on chain 1404", "text": "The first version, with beta limits.", "url": "https://handshakeotc.fyi/"},
     {"date": "2026-09-30", "app": "nodal", "kind": "New", "title": "Nodal routes through Reef", "text": "Nodal's first source of liquidity on chain 1404.", "url": "https://nodaldex.fyi/"}
