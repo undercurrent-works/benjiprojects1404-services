@@ -66,6 +66,7 @@ test("everyone together: order, 10 REEF for the first 100, team wallets out", ()
   assert.ok(r.cards.reduce((s, c) => s + c.card + c.pot, 0) <= 5000); assert.equal(r.next, null);
   const team = [...OUT][0]; assert.equal(OUT.size, 27); assert.equal(results(many([fullCard(team), fullCard(A)])).cards.length, 1);
   assert.deepEqual(results(many([fullCard(A)])).next, { cards: 5, pot: 1500 });
+  for (const x of ["0x000000000000000000000000000000000000dead", ZERO, LOCK]) assert.equal(results({ trades: [], moves: [{ wallet: x, ...add(0, 70000) }], now: R.end }).started, 0); // burned or locked: nobody's card
 });
 test("splitting liquidity over many wallets doesn't get a bigger share", () => {
   const w = (i) => "0x" + i.toString(16).padStart(40, "0"), others = Array.from({ length: 20 }, (_, i) => fullCard(w(i + 1), 50000));

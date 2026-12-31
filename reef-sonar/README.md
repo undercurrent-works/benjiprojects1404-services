@@ -55,6 +55,20 @@ The bot also takes the channel's picture then, so change the picture in the chan
 Keep it a plain chat bot, with ordinary links. Telegram only allows TON in Mini Apps and the bots behind them
 ([rules](https://core.telegram.org/bots/blockchain-guidelines)), so a `web_app` button here would break them.
 
+## Big Swell (11 January to 8 February 2027)
+
+Reef's four-week REEF reward for trading, coming back and providing liquidity. The page is
+[reefdex.fyi/swell](https://reefdex.fyi/swell/); this Worker works out the cards.
+
+- **The rules** are plain functions at the top of `src/swell.js`, with the numbers in `SWELL` and a test for each in
+  `test/swell.test.js`.
+- **What it reads:** the trades above, and liquidity added and taken out (the pools' `Mint` and LP `Transfer` events, kept
+  in the D1 table `swell_lp`). Both are public on the chain. It has its own place in the chain, so an outage is caught up.
+- **`/api/swell`** gives every card, the shared pot and what each full card gets so far. It's worked out every five
+  minutes, and once more an hour after the end (`final: true`).
+- **It can't pay anyone.** The final list is checked by hand (linked wallets count as one) before any REEF moves.
+- Outside those dates it does nothing.
+
 ## Trade history (for the Reef Terminal)
 
 Every Reef swap is also stored, with the pool's price right after it (from the pair's Sync event), the trader (the

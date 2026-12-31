@@ -34,6 +34,10 @@ export const OUT = new Set([
   "0xb2cdb0f34e192450fb1525c0932aec326a597367", "0xa13d0843e518dff29422139a0293a60fdc860803", "0x0d0a0932c8d63b9bffe97a517171b5d6c5283006",
 ]);
 
+// Not people: burned liquidity (every Kitchen launch burns its own) and Reef Lock.
+const ZERO = "0x" + "0".repeat(40), DEAD = "0x000000000000000000000000000000000000dead", LOCK = "0xd999d2e6efc1d30143e23c3cc736adedff95c2a1";
+const NOBODY = new Set([ZERO, DEAD, LOCK]);
+
 // ---------- the rules ----------
 // Liquidity a wallet has ADDED since the start, valued at the BDAG it put in (twice the BDAG side).
 //   - Taking liquidity out uses up what was added last. Taking out more than was added means older liquidity is leaving,
@@ -107,7 +111,7 @@ export function share(weights, pot, cap = SWELL.cap) {
 export function results({ trades, moves, makers = {}, now, out = OUT }, R = SWELL) {
   const by = new Map(), of = (w) => { if (!by.has(w)) by.set(w, { t: [], m: [] }); return by.get(w); };
   for (const t of trades) if (t.trader && !out.has(t.trader)) of(t.trader).t.push(t);
-  for (const m of moves) if (!out.has(m.wallet)) of(m.wallet).m.push(m);
+  for (const m of moves) if (!out.has(m.wallet) && !NOBODY.has(m.wallet)) of(m.wallet).m.push(m);
   let cards = [];
   for (const [wallet, x] of by) {
     const c = card(x.t, x.m, now, (pair) => makers[pair] === wallet, R);
@@ -126,7 +130,6 @@ const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 const MINT = "0x4c209b5fc8ad50758f13e2e1088ba56a560dff690a1c6fef26394f4c03821c4f"; // Mint(address sender, uint256 amount0, uint256 amount1)
 const SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822";
 const PAIR_CREATED = "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9";
-const ZERO = "0x" + "0".repeat(40), LOCK = "0xd999d2e6efc1d30143e23c3cc736adedff95c2a1";
 const SPAN = 3000, CHUNKS = 8;      // blocks per request, and requests' worth of blocks a minute when catching up
 const LATE = 6000;                  // further behind than this, the alerts have skipped blocks: read the trades in them here too
 const topicAddr = (t) => "0x" + (t || "").slice(26).toLowerCase(), int = (h) => parseInt(h, 16);
