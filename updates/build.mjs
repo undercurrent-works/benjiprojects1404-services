@@ -99,7 +99,7 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 24px;b
     <h2 class="lead2">What changed</h2><p>Newest first.</p>
     <div class="pick" id="pick" role="group" aria-label="Show one app" hidden><button type="button" data-a="" aria-pressed="true">Everything</button>${["reef", "nodal", "handshake", "kitchen", "sonar"].map((a) => `<button type="button" data-a="${a}" aria-pressed="false">${APPS[a][0]}</button>`).join("")}</div>${months}
   </main>
-  <footer><span>Undercurrent Works</span><span><a href="/status/">Service status</a> &middot; <a href="/security-review/">Security review</a> &middot; <a href="https://github.com/undercurrent-works">GitHub</a></span><span>Nothing here is financial, investment or legal advice.</span></footer>
+  <footer><span>&copy; 2026&ndash;2027 Undercurrent Works</span><span><a href="/status/">Service status</a> &middot; <a href="/security-review/">Security review</a> &middot; <a href="https://github.com/undercurrent-works">GitHub</a></span><span>Nothing here is financial, investment or legal advice.</span></footer>
 </div>
 <script>
 (function () {
