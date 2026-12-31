@@ -12,8 +12,9 @@ import * as C from "./checks.js";
 import * as A from "./alerts.js";
 import * as H from "./history.js";
 import * as P from "./personal.js";
+import * as S from "./swell.js";
 
-const VERSION = "0.7.2";
+const VERSION = "0.8.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -285,11 +286,18 @@ export async function run(env, now = Math.floor(Date.now() / 1000)) {
       }
     });
 
-    // 10. personal alerts: what happened this minute, for the people who follow it in a private chat with the bot
+    // 10. Big Swell (11 Jan to 8 Feb 2027): cards and the shared pot, see swell.js. It does nothing outside those dates.
+    await step("big swell", async () => {
+      st.swell = st.swell || {};
+      const r = await S.minute(env.DB, rpc, { sw: st.swell, pairs, byPair, factory: FACTORY, top, now });
+      if (r) await saveKey(env, "swell", r);
+    });
+
+    // 11. personal alerts: what happened this minute, for the people who follow it in a private chat with the bot
     await step("personal", async () => { if (env.TELEGRAM_BOT_TOKEN) people = await P.minute(env.DB, rpc, { st, alerts: out, trades, span, before, pairs, byPair, names: NAMES, wbdag: WBDAG, now, errors }); });
   }
 
-  // 11. post (and say hello to any new destination)
+  // 12. post (and say hello to any new destination)
   const dests = destinations(env), sig = dests.map((d) => d.key).join("|");
   if (sig && sig !== st.dests) {
     out.unshift({ kind: "chain", emoji: "🔊", title: "Reef Sonar is now posting here", lines: ["Alerts for BlockDAG chain 1404: rug signals on Reef pools, new pools and Kitchen launches, big swaps, Handshake offers, Reef Lock and chain health.", "Read-only: Reef Sonar never asks you to sign anything."] });
@@ -512,7 +520,7 @@ export async function board(env, now, days) {
 // Every answer is the same for everyone, so it's kept at Cloudflare for as long as its own cache-control says, and a busy
 // day doesn't read the database once per visitor. Only the settings each address understands count, rounded to a few sizes:
 // otherwise made-up settings would each be a new question for the database.
-const SETTINGS = { "/api/terminal": [], "/api/candles": ["pair", "tf", "limit"], "/api/trades": ["pair", "limit"], "/api/early": ["pair", "blocks"], "/api/race": ["limit"], "/api/scoreboard": ["days"] };
+const SETTINGS = { "/api/terminal": [], "/api/candles": ["pair", "tf", "limit"], "/api/trades": ["pair", "limit"], "/api/early": ["pair", "blocks"], "/api/race": ["limit"], "/api/scoreboard": ["days"], "/api/swell": [] };
 const SIZES = { "/api/candles": [168, 300, 1000], "/api/trades": [8, 25, 50, 200], "/api/early": [10, 100], "/api/race": [30, 40, 100], "/api/scoreboard": [7, 30, 90] };
 const sizeFor = (path, v) => { const all = SIZES[path], n = Number(v); return !(n > 0) ? null : all.find((x) => x >= n) ?? all[all.length - 1]; };
 // Asked for fewer than the size that's kept: give exactly what was asked for.
@@ -577,6 +585,7 @@ async function answer(req, env) {
       r.week.rows = r.week.rows.map(add); r.lastWeek.rows = r.lastWeek.rows.map(add);
       return J(r, 120);
     }
+    if (url.pathname === "/api/swell") return J((await loadKey(env, "swell")) || { name: "Big Swell", chain: 1404, start: S.SWELL.start, end: S.SWELL.end, updated: now, full: 0, started: 0, pot: 0, next: { cards: S.SWELL.pot[0][0], pot: S.SWELL.pot[0][1] }, cards: [] }, 60);
     if (url.pathname === "/api/scoreboard") {
       await H.ensureSchema(env.DB);
       const [b, st0] = await Promise.all([board(env, now, Number(q.get("days"))), load(env).catch(() => ({}))]);
@@ -588,7 +597,7 @@ async function answer(req, env) {
   return new Response(JSON.stringify({ name: "Reef Sonar", version: VERSION, chain: 1404, lastBlock: st.lastBlock || null, lastRun: st.lastRun || null, liveChecks: st.checks ? { at: st.checks.at, ok: st.checks.ok, pools: st.checks.pools, fails: st.checks.fails } : null,
     pools: (st.pairs || []).length, locksWatched: Object.keys(st.locks || {}).length,
     history: st.bf ? { backfill: st.bf.done ? "done" : `${Math.max(0, st.bf.to - H.START_BLOCK).toLocaleString("en-US")} blocks to go` } : null,
-    api: ["/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
+    api: ["/api/swell", "/api/scoreboard?days=30", "/api/race", "/api/terminal", "/api/candles?pair=0x…&tf=5m|15m|1h|4h|1d", "/api/trades?pair=0x…", "/api/early?pair=0x…&blocks=10"],
     personal_alerts: st.personal || null,
     posting_to: { telegram: d.some((x) => x.type === "telegram"), discord: d.filter((x) => x.type === "discord").length } }, null, 2),
     { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
