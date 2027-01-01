@@ -550,10 +550,14 @@ export default {
   async fetch(req, env, ctx) {
     if (req.method === "POST" && new URL(req.url).pathname === "/telegram") return telegram(req, env);
     const ask = req.method === "GET" ? question(req.url) : null, store = ask && typeof caches !== "undefined" ? caches.default : null;
-    let res = store && (await store.match(ask.href).catch(() => null));
-    if (!res) {
+    // Cloudflare changes the cache-control of a kept answer to the domain's own setting (4 hours), and browsers then held on
+    // to old prices. So the answer's own rule travels with it as x-keep, and is put back before it's sent (1 Jan 2027).
+    const kept = store && (await store.match(ask.href).catch(() => null)), rule = kept && kept.headers.get("x-keep");
+    let res;
+    if (rule) { const h = new Headers(kept.headers); h.set("cache-control", rule); h.delete("x-keep"); h.delete("expires"); res = new Response(kept.body, { status: kept.status, headers: h }); }
+    else {
       res = await answer(ask ? new Request(ask.href) : req, env);
-      if (store && res.ok && ctx) ctx.waitUntil(store.put(ask.href, res.clone()).catch(() => {}));
+      if (store && res.ok && ctx) { const h = new Headers(res.headers); h.set("x-keep", h.get("cache-control")); ctx.waitUntil(store.put(ask.href, new Response(res.clone().body, { status: res.status, headers: h })).catch(() => {})); }
     }
     const k = ask && ["limit", "days"].find((x) => ask.searchParams.has(x)), n = k && Math.floor(Number(new URL(req.url).searchParams.get(k)));
     if (!k || !res.ok || !(n < Number(ask.searchParams.get(k)))) return res;
