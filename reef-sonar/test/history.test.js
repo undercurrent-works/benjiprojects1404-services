@@ -83,6 +83,14 @@ test("scoreboard: swaps, traders, volume, fees and new pools per UTC day, plus t
   assert.equal(s.reef.week.this.traders, 2);
 });
 
+test("scoreboard: the most traded pools of the last 30 days, by BDAG traded", async () => {
+  const now = 2_000_000_000, db = d1(), B = "0x" + "b".repeat(40), C = "0x" + "c".repeat(40); await H.ensureSchema(db);
+  const row = (id, pair, ago, bdag, trader) => ({ id, pair, block: 1, logi: 1, ts: now - ago * 86400, buy: 1, bdag, tok: 1, price: 1, trader });
+  await H.store(db, [row("0x1:1", PAIR, 1, 100, "0xa"), row("0x2:1", PAIR, 29, 50, "0xa"), row("0x3:1", B, 2, 400, "0xa"), row("0x4:1", B, 3, 1, "0xb"), row("0x5:1", PAIR, 31, 9999, "0xc"), row("0x6:1", C, 40, 9999, "0xc")]);
+  for (const days of [7, 30, 90]) assert.deepEqual((await H.scoreboard(db, now, days)).reef.pairs, { days: 30, rows: [{ pair: B, swaps: 2, traders: 2, volumeBDAG: 401 }, { pair: PAIR, swaps: 2, traders: 1, volumeBDAG: 150 }] });
+  const none = d1(); await H.ensureSchema(none); assert.deepEqual((await H.scoreboard(none, now)).reef.pairs.rows, []);
+});
+
 test("early: wallets that bought in the pool's first blocks, block 0 = the pool's own block", async () => {
   const db = d1(); await H.ensureSchema(db);
   await db.prepare("INSERT INTO pools (pair, block, ts) VALUES (?1, ?2, ?3)").bind(PAIR, 100, 1000).run();

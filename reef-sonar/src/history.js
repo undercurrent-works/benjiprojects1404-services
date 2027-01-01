@@ -154,15 +154,18 @@ export async function trades(db, pair, limit) {
 // ---------- scoreboard: real use, day by day (no prices) ----------
 // Days are UTC calendar days. Volume is the BDAG side of each Reef swap; fees are Reef's 0.30% of that.
 export const FEE = 0.003;
+const PAIR_DAYS = 30;
 export async function scoreboard(db, now, days = 30) {
   const n = Math.max(7, Math.min(90, days || 30)), today = Math.floor(now / 86400), from = (today - n + 1) * 86400;
-  const [perDay, poolsPerDay, total, totalPools, wk] = await db.batch([
+  const [perDay, poolsPerDay, total, totalPools, wk, byPair] = await db.batch([
     db.prepare("SELECT ts / 86400 AS d, COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol FROM swaps WHERE ts >= ?1 GROUP BY d").bind(from),
     db.prepare("SELECT ts / 86400 AS d, COUNT(*) AS pools FROM pools WHERE ts >= ?1 GROUP BY d").bind(from),
     db.prepare("SELECT COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol, MIN(ts) AS since FROM swaps"),
     db.prepare("SELECT COUNT(*) AS pools FROM pools"),
     db.prepare(`SELECT CASE WHEN ts >= ?1 THEN 'this' ELSE 'last' END AS w, COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol
       FROM swaps WHERE ts >= ?2 GROUP BY w`).bind(now - 7 * 86400, now - 14 * 86400),
+    // the most traded pools over the last 30 days, whatever number of days was asked for
+    db.prepare("SELECT pair, COUNT(*) AS swaps, COUNT(DISTINCT trader) AS traders, SUM(bdag) AS vol FROM swaps WHERE ts >= ?1 GROUP BY pair ORDER BY vol DESC, pair LIMIT 30").bind(now - PAIR_DAYS * 86400),
   ]);
   const P = new Map((poolsPerDay.results || []).map((r) => [Number(r.d), r.pools]));
   const S = new Map((perDay.results || []).map((r) => [Number(r.d), r]));
@@ -183,6 +186,7 @@ export async function scoreboard(db, now, days = 30) {
         pools: ((totalPools.results || [])[0] || {}).pools || 0, since: t.since || null },
       week: { this: W.this || zero, last: W.last || zero },
       daily: series,
+      pairs: { days: PAIR_DAYS, rows: (byPair.results || []).map((r) => ({ pair: r.pair, swaps: r.swaps, traders: r.traders, volumeBDAG: r2(r.vol) })) },
     },
   };
 }
