@@ -55,3 +55,17 @@ test("asked for fewer candles or days than are kept", async () => {
   assert.deepEqual(few.candles, (await H.candles(db, P, "1h", 24, now)).candles.map((c, i) => ({ ...c, o: few.candles[i].o }))); assert.ok(few.candles.length < all.candles.length);
   assert.equal(trim("/api/scoreboard", await H.scoreboard(db, now, 30), 10, now).reef.daily.length, 10);
 });
+test("a kept answer goes out with its own cache time, not the domain's four hours", async () => {
+  const db = await seeded(), env = { DB: db }, kept = new Map(), jobs = [], ctx = { waitUntil: (p) => jobs.push(p) };
+  // what Cloudflare does on the real domain: a kept answer comes back with the domain's browser cache time
+  globalThis.caches = { default: { match: async (k) => { const r = kept.get(k)?.clone(); if (!r) return; const h = new Headers(r.headers); h.set("cache-control", "public, max-age=14400"); return new Response(r.body, { status: r.status, headers: h }); }, put: async (k, r) => { kept.set(k, r); } } };
+  try {
+    for (const [path, age] of [[`/api/trades?pair=${P}&limit=25`, 15], [`/api/trades?pair=${P}&limit=10`, 15], [`/api/candles?pair=${P}&tf=1h&limit=168`, 60], ["/api/race", 120]]) for (let i = 0; i < 3; i++) {
+      const r = await worker.fetch(new Request("https://data.reefdex.fyi" + path), env, ctx); await Promise.all(jobs);
+      assert.equal(r.headers.get("cache-control"), `public, max-age=${age}`, path + " " + i); assert.equal(r.headers.get("x-keep"), null); assert.ok(await r.json());
+    }
+    // a copy from before this fix, without its own rule, is made again
+    for (const [k, r] of kept) { const h = new Headers(r.headers); h.delete("x-keep"); kept.set(k, new Response('{"old":1}', { headers: h })); }
+    assert.equal((await (await worker.fetch(new Request("https://data.reefdex.fyi/api/race"), env, ctx)).json()).old, undefined);
+  } finally { delete globalThis.caches; }
+});

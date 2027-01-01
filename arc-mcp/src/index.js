@@ -544,7 +544,8 @@ async function statsResponse(req, env, url) {
   const ex = parseExclude(url.searchParams.get("exclude"));
   const key = new Request(url.origin + "/stats?exclude=" + ex.map((a) => a.toLowerCase()).sort().join(","));
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  if (cache) { const hit = await cache.match(key); if (hit) return hit; }
+  // a kept answer comes back with the domain's own browser time (4 hours), so its 10 minutes are set again
+  if (cache) { const hit = await cache.match(key); if (hit) { const h = new Headers(hit.headers); h.set("cache-control", "public, max-age=600"); h.delete("expires"); return new Response(hit.body, { status: hit.status, headers: h }); } }
   let body, status = 200;
   try { body = await chordStats(statsDeps(env), { exclude: ex }); } catch (e) { body = { error: e.message }; status = 502; }
   const res = new Response(JSON.stringify(body, null, 2), { status, headers: { "content-type": "application/json", "cache-control": "public, max-age=600", ...CORS } });
