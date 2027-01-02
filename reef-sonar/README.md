@@ -32,7 +32,7 @@ A link can do it in one tap: `https://t.me/reefsonar_bot?start=t_<token>` follow
 `p_<token>_<price>` waits for a price (with `-` for the decimal point: `p_0x…_0-0005`). Reef's own buttons use these.
 
 `/list` shows what they follow, `/stop REEF` stops one thing, `/stop` stops everything and deletes it. In private chats
-only: in a group the bot says nothing.
+only; groups have their own command, see below.
 
 - **What's kept:** the chat's number, what it follows and since when, in the D1 table `follows`. No name, no username, no
   messages. Blocking the bot deletes it too. The status page shows how many people and wallets there are, never which.
@@ -54,6 +54,22 @@ The bot also takes the channel's picture then, so change the picture in the chan
 
 Keep it a plain chat bot, with ordinary links. Telegram only allows TON in Mini Apps and the bots behind them
 ([rules](https://core.telegram.org/bots/blockchain-guidelines)), so a `web_app` button here would break them.
+
+## In a project's own group
+
+Add the bot to a Telegram group and an admin sends `/sonar REEF` (or `/sonar` and an address). One token for each group.
+It posts every trade from 10 BDAG, price moves of 5% or more, liquidity pulled, locks and OTC offers, and on Mondays from
+09:00 UTC a summary of last week's trades (nothing after a week without any). It's free.
+
+- **Who decides:** only the group's admins, checked with Telegram each time. Everyone else can send `/sonar` to see it.
+- **What it reads:** only `/sonar`. Leave "group privacy" on in @BotFather, so Telegram doesn't pass on anything else. "Allow
+  groups" must be on there too (it is unless someone turned it off).
+- **What's kept:** the group's number, its topic, the token and the setting. Removing the bot deletes it.
+- **A token's own button:** `https://t.me/reefsonar_bot?startgroup=t_<token>` adds the bot and picks the token in one go.
+- **Limits:** 200 groups. A message goes to the topic where `/sonar` was sent. Groups share the 50 outside requests a minute
+  with everyone else, and what doesn't fit goes a minute later.
+- The code is `src/groups.js`; the words people see are there too. Nothing is ever sold in the bot: Telegram wants its own
+  Stars for that.
 
 ## Big Swell (11 January to 8 February 2027)
 
