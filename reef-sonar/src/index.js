@@ -3,7 +3,7 @@ import * as C from "./checks.js";
 // Every minute it reads the chain and posts: rug signals on Reef pools (price crash, liquidity pulled), new Reef pools
 // and Kitchen launches, big swaps, Handshake offers made and filled, Reef Lock locks, unlock warnings and withdrawals,
 // and chain stalls. Read-only: no keys, nothing signed or sent on-chain. State is one row in D1.
-// People can also get their own alerts in a private chat with the bot: see personal.js.
+// People can also get their own alerts in a private chat with the bot (personal.js), and a project in its own group (groups.js).
 //
 // Secrets (npx wrangler secret put …):
 //   TELEGRAM_BOT_TOKEN  from @BotFather (the same bot posts to the channel and answers in private chats)
@@ -12,9 +12,10 @@ import * as C from "./checks.js";
 import * as A from "./alerts.js";
 import * as H from "./history.js";
 import * as P from "./personal.js";
+import * as G from "./groups.js";
 import * as S from "./swell.js";
 
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const RPCS = ["https://rpc.community.bdag-us.org", "https://rpc.capedag.com", "https://rpc.bdagexplorer.com", "https://rpc.dvdmining.com", "https://rpc.escrowhubs.io"];
 const API = "https://reefdex.fyi/api/v1";
 const WBDAG = "0x62ba5c4f067989a7f6644488c875bea69bfa1fba";
@@ -39,7 +40,7 @@ const MAX_SPAN = 3000;        // blocks per eth_getLogs (about 25 minutes at 0.5
 const MAX_BEHIND = 6000;      // if further behind than this (Worker down), skip ahead rather than flood the channel
 const MAX_PER_RUN = 25;       // never post more than this many alerts in one run
 const MAX_CALLS = 46;         // Cloudflare's free plan allows 50 outside requests a run; messages over that wait a minute
-const HOOK = "https://data.reefdex.fyi/telegram", HOOK_V = 2; // where Telegram delivers messages to the bot; raise V to send its settings again
+const HOOK = "https://data.reefdex.fyi/telegram", HOOK_V = 3; // where Telegram delivers messages to the bot; raise V to send its settings again
 // Reef's own contracts, for "went to Handshake" instead of an address, and so nobody follows one by mistake
 const NAMES = { [ROUTER]: "Reef", [FACTORY]: "Reef", [WBDAG]: "wrapped BDAG", [HANDSHAKE]: "Handshake", [LOCK]: "Reef Lock", [KITCHENS[0]]: "the Kitchen", [KITCHENS[1]]: "the Kitchen" };
 const BF_SPAN = 5000, BF_CHUNKS = 8; // backfill: 40,000 old blocks a minute, newest first, down to Reef's first block
@@ -462,10 +463,11 @@ async function telegram(req, env) {
   const hook = await loadKey(env, "hook").catch(() => null);
   if (!env.TELEGRAM_BOT_TOKEN || !hook || req.headers.get("x-telegram-bot-api-secret-token") !== hook.secret) return new Response("Not found", { status: 404 });
   let update = {};
+  const admin = async (chat, user) => ["creator", "administrator"].includes(((await (await tg(env.TELEGRAM_BOT_TOKEN, "getChatMember", { chat_id: chat, user_id: user })).json()).result || {}).status);
   try {
     update = await req.json();
     const pools = ((await loadKey(env, "terminal")) || {}).pools || [];
-    for (const { method, ...body } of await P.answer(update, { db: env.DB, pools, own: NAMES, now: Math.floor(Date.now() / 1000) })) await tg(env.TELEGRAM_BOT_TOKEN, method, body);
+    for (const { method, ...body } of await P.answer(update, { db: env.DB, pools, own: NAMES, now: Math.floor(Date.now() / 1000), admin })) await tg(env.TELEGRAM_BOT_TOKEN, method, body);
   } catch (e) {
     console.log("telegram", e && e.message);
     const m = update.message; // say so, rather than leave them waiting
@@ -482,7 +484,10 @@ async function sendPersonal(env, st, msgs, now) {
   const all = [...old.map((r) => ({ id: r.id, chat: r.chat, body: JSON.parse(r.body) })), ...msgs];
   later.push(...all.slice(room));
   for (const some of P.chunk(all.slice(0, room), 5)) await Promise.all(some.map(async (m) => {
-    const status = await tg(env.TELEGRAM_BOT_TOKEN, "sendMessage", m.body).then((r) => r.status, () => 0);
+    let status = await tg(env.TELEGRAM_BOT_TOKEN, "sendMessage", m.body).then((r) => r.status, () => 0);
+    if (status === 400 && m.body.message_thread_id) { // the topic is gone: post in the group itself from now on
+      const { message_thread_id, ...body } = m.body; await G.dropThread(db, m.chat); status = await tg(env.TELEGRAM_BOT_TOKEN, "sendMessage", body).then((r) => r.status, () => 0);
+    }
     if (status === 403) gone.add(m.chat);                                      // they blocked the bot
     if (!status || status === 429 || status >= 500) { if (!m.id) later.push(m); } // again next minute
     else if (m.id) sent.push(m.id);

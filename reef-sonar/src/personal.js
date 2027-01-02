@@ -3,6 +3,7 @@
 // follows: no name, no username, no messages. /stop, or blocking the bot, deletes all of it.
 // No network here: the chain is read with the rpc() it's given, and index.js calls Telegram.
 import { fmt, pct, short, plain, day, LINKS, txLink } from "./alerts.js";
+import * as G from "./groups.js"; // the same alerts in a project's own group
 
 export const LIMITS = { t: 10, w: 5, p: 10, WALLETS: 300 }; // per chat; and different wallets followed in all
 export const MOVE = 0.05, MOVE_BIG = 0.20; // a price move worth a message, counted from the price in the last one...
@@ -28,7 +29,7 @@ export async function ensureTables(db) {
   ]);
   ready.add(db);
 }
-export const forget = (db, chat) => db.batch([db.prepare("DELETE FROM follows WHERE chat = ?1").bind(chat), db.prepare("DELETE FROM outbox WHERE chat = ?1").bind(chat)]);
+export const forget = async (db, chat) => { await G.ensureGroups(db); await db.batch([db.prepare("DELETE FROM follows WHERE chat = ?1").bind(chat), db.prepare("DELETE FROM outbox WHERE chat = ?1").bind(chat), G.forgetGroup(db, chat)]); };
 export const tidy = (db) => db.prepare("DELETE FROM balances WHERE addr NOT IN (SELECT key FROM follows WHERE kind = 'w')").run();
 
 // ---------- words ----------
@@ -61,7 +62,7 @@ export function hello(pools) {
   return { text: ["🔔 <b>Your own alerts from Reef</b>", "", "I watch BlockDAG chain 1404 and message you when something you follow happens.", "",
     "• <b>A token:</b> tap one below, or send me its name", "• <b>Your wallet:</b> send me its address, and I'll say when BDAG or tokens come in, or an offer of yours is filled", "• <b>A price:</b> send me something like <code>REEF 200</code>", "",
     "I never ask for a password, a recovery phrase or a signature. Anyone who does isn't me.", "", "I keep your chat number and what you follow, nothing else. /stop deletes it."].join(LF),
-  markup: { inline_keyboard: [...rowsOf(top.map((p) => btn(name(p), "f:" + p.token)), 3), [LIST()]] } };
+  markup: { inline_keyboard: [...rowsOf(top.map((p) => btn(name(p), "f:" + p.token)), 3), [LIST()], [url("➕ Add me to your group", G.ADD())]] } };
 }
 const every = (opt) => opt === "all";
 export function tokenCard(p, opt, already) {
@@ -93,10 +94,10 @@ export function listCard(rows, pools) {
 }
 const say = (text, markup) => ({ text, ...(markup ? { markup } : {}) });
 const HELP = (first) => say([...(first ? [first, ""] : []), "Send me:", "", "• a token's name, like <code>REEF</code>", "• a wallet address, to hear about payments, trades and filled offers", "• a token and a price, like <code>REEF 200</code>", "", "/list shows what you follow. /stop deletes everything, and <code>/stop REEF</code> just that token."].join(LF),
-  { inline_keyboard: [[LIST(), url("📖 Reef's guide", "https://reefdex.fyi/docs/")]] });
+  { inline_keyboard: [[LIST(), url("📖 Reef's guide", "https://reefdex.fyi/docs/")], [url("➕ Add me to your group", G.ADD())]] });
 
 // Telegram asks bots to say this. /developer_info is the name its standard privacy policy for bots uses.
-const PRIVACY = () => say(["<b>What I keep</b>", "", "Your chat's number, what you follow and since when. I need them to send you the messages. Not your name, your username or what you write.", "", "They're stored with Cloudflare. Nobody else gets them, and they're used for nothing else. /list shows all of it. /stop, or blocking me, deletes it at once.", "", "I'm run by Undercurrent Works, the studio behind Reef. Any question about your data, write to us on X."].join(LF),
+const PRIVACY = () => say(["<b>What I keep</b>", "", "Your chat's number, what you follow and since when. I need them to send you the messages. Not your name, your username or what you write.", "", "In a group: the group's number and the token it follows. Nothing about its members or its chat.", "", "They're stored with Cloudflare. Nobody else gets them, and they're used for nothing else. /list shows all of it. /stop, or blocking me, deletes it at once.", "", "I'm run by Undercurrent Works, the studio behind Reef. Any question about your data, write to us on X."].join(LF),
   { inline_keyboard: [[url("✉️ Write on X", "https://x.com/undercurrent107"), url("📄 Telegram's policy for bots", "https://telegram.org/privacy-tpa")], [LIST()]] }); // no @name in the text: Telegram would link it to whoever has that name there
 
 // Something no one should ever send to a bot: a private key, or a recovery phrase (12 to 24 plain words of 3 to 8
@@ -114,6 +115,7 @@ const SECRET = (s) => say(s === "maybe" ? "That's a transaction's number, or a p
 // The bot's menu, and what it says about itself before someone presses Start (512 characters at most; 120 on its profile).
 export const PROFILE = [
   ["setMyCommands", { scope: { type: "all_private_chats" }, commands: [{ command: "start", description: "Follow a token, a wallet or a price" }, { command: "list", description: "What you follow, and how to stop it" }, { command: "help", description: "What you can send me" }, { command: "stop", description: "Stop everything and delete it" }, { command: "privacy", description: "What I keep, and how to delete it" }] }],
+  ["setMyCommands", { scope: { type: "all_group_chats" }, commands: [{ command: "sonar", description: "This group's token alerts from Reef" }] }],
   ["setMyDescription", { description: "Your own alerts from Reef, the DEX on BlockDAG (chain 1404, community network).\n\nFollow a token, your own wallet or a price, and get a message when something happens: a big move, a trade, a payment, a filled offer.\n\nIt only reads the chain. It never asks for a password, a recovery phrase or a signature." }],
   ["setMyShortDescription", { short_description: "Your own alerts for tokens, wallets and prices on Reef (BlockDAG chain 1404). Reads the chain, never asks you to sign." }],
 ];
@@ -121,11 +123,14 @@ export const PROFILE = [
 // ---------- the chat ----------
 // One Telegram update in, a list of Telegram calls out: { method, ...fields }.
 // ctx: { db, pools, own, now }. pools: the Terminal's rows. own: addresses that are Reef's contracts, not wallets.
-export async function answer(update, { db, pools, own = {}, now }) {
+export async function answer(update, { db, pools, own = {}, now, admin = async () => false }) {
   const gone = update.my_chat_member;
+  if (gone && G.joined(gone)) return G.hello(gone);
   if (gone) { if (gone.chat && ["kicked", "left"].includes((gone.new_chat_member || {}).status)) { await ensureTables(db); await forget(db, gone.chat.id); } return []; }
   const cb = update.callback_query, msg = cb ? cb.message : update.message;
-  if (!msg || !msg.chat || msg.chat.type !== "private") return []; // private chats only
+  if (!msg || !msg.chat) return [];
+  if (G.isGroup(msg.chat)) { await ensureTables(db); return G.answerGroup(update, { db, pools, now, admin }); }
+  if (msg.chat.type !== "private") return []; // not in channels
   const chat = msg.chat.id; await ensureTables(db);
   const send = (m) => ({ method: "sendMessage", chat_id: chat, text: m.text, parse_mode: "HTML", disable_web_page_preview: true, ...(m.markup ? { reply_markup: m.markup } : {}) });
   const P = new Map(pools.map((p) => [p.token, p])), byPair = new Map(pools.map((p) => [p.pair, p]));
@@ -251,14 +256,15 @@ export const offerFlow = (o) => (o.makerGivesNative ? { [o.maker]: -o.bdag, [o.t
 
 export const moveLine = (p, from, to, pool, secs) => { const x = to / from - 1; return { kind: "t", key: p.token, chart: p.token, text: `${x > 0 ? "📈" : "📉"} ${b(`${name(p)} ${x > 0 ? "up" : "down"} ${pct(Math.abs(x))}`)} in ${ago(secs)}${LF}${fmt(from)} → ${fmt(to)} BDAG. Pool ${fmt(pool)} BDAG.` }; };
 const total = (l) => l.reduce((n, r) => n + r.bdag, 0);
-const sides = (rows) => { const buys = rows.filter((r) => r.buy), sells = rows.filter((r) => !r.buy); return [buys.length ? `${buys.length} ${buys.length === 1 ? "buy" : "buys"} for ${fmt(total(buys))} BDAG` : "", sells.length ? `${sells.length} ${sells.length === 1 ? "sale" : "sales"} for ${fmt(total(sells))} BDAG` : ""].filter(Boolean).join(", "); };
+export const sides = ({ buys, bought, sells, sold }) => [buys ? `${buys} ${buys === 1 ? "buy" : "buys"} for ${fmt(bought)} BDAG` : "", sells ? `${sells} ${sells === 1 ? "sale" : "sales"} for ${fmt(sold)} BDAG` : ""].filter(Boolean).join(", ");
+const sidesOf = (rows) => { const buys = rows.filter((r) => r.buy), sells = rows.filter((r) => !r.buy); return sides({ buys: buys.length, bought: total(buys), sells: sells.length, sold: total(sells) }); };
 export function tradesLine(p, rows, price) {
   const big = rows.filter((r) => r.bdag >= MIN_TRADE); if (!big.length) return null;
-  const head = big.length === 1 ? `${big[0].buy ? "🟢" : "🔴"} ${b(`${fmt(big[0].tok)} ${name(p)} ${big[0].buy ? "bought" : "sold"}`)} for ${fmt(big[0].bdag)} BDAG` : `🔁 ${b(`${name(p)}: ${big.length} trades`)}${LF}${sides(big)}`;
+  const head = big.length === 1 ? `${big[0].buy ? "🟢" : "🔴"} ${b(`${fmt(big[0].tok)} ${name(p)} ${big[0].buy ? "bought" : "sold"}`)} for ${fmt(big[0].bdag)} BDAG` : `🔁 ${b(`${name(p)}: ${big.length} trades`)}${LF}${sidesOf(big)}`;
   return { kind: "t", key: p.token, only: "all", chart: p.token, text: `${head}${LF}Price now ${fmt(price)} BDAG.` };
 }
 export function walletTrades(w, rows, byPair) {
-  if (rows.length > 4) return [{ kind: "w", key: w, text: `👛 <b>${short(w)}</b> made ${rows.length} trades on Reef${LF}${sides(rows)}` }];
+  if (rows.length > 4) return [{ kind: "w", key: w, text: `👛 <b>${short(w)}</b> made ${rows.length} trades on Reef${LF}${sidesOf(rows)}` }];
   return rows.map((r) => ({ kind: "w", key: w, tx: r.id.split(":")[0], text: `👛 <b>${short(w)}</b> ${r.buy ? "bought" : "sold"} ${fmt(r.tok)} ${esc(name(byPair[r.pair]))} for ${fmt(r.bdag)} BDAG` }));
 }
 export const balanceLine = (w, d, bal) => ({ kind: "w", key: w, text: `${d > 0 ? "💰" : "📤"} <b>${short(w)}</b>: ${fmt(Math.abs(d))} BDAG ${d > 0 ? "came in" : "went out"}. It holds ${fmt(bal)} BDAG now.` });
@@ -293,12 +299,14 @@ export async function messages(db, lines, prices, pools) {
     }
     for (const some of chunk(reached, 50)) await db.batch(some.map((f) => db.prepare("DELETE FROM follows WHERE chat = ?1 AND kind = 'p' AND key = ?2").bind(f.chat, f.key)));
   }
+  const topics = [...per.keys()].some((c) => c < 0) ? await G.threads(db) : new Map();
   return [...per].map(([chat, ls]) => {
     const seen = new Set(), own = ls.filter((l) => !seen.has(l.text) && seen.add(l.text)); // the same thing once, however it reached them
     let text = ""; for (const l of own) { if (text.length + l.text.length > 3500) { text += `${LF}${LF}…and more.`; break; } text += (text ? LF + LF : "") + l.text; }
     const one = (k) => { const v = [...new Set(own.map((l) => l[k]).filter(Boolean))]; return v.length === 1 ? v[0] : null; };
-    const row = [one("chart") && url("📈 Chart", LINKS.token(one("chart"))), one("offer") ? url("🤝 The offer", LINKS.offer(one("offer"))) : one("tx") && url("🔍 Transaction", txLink(one("tx"))), LIST()].filter(Boolean);
-    return { chat, body: { chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: [row] } } };
+    const act = one("offer") ? url("🤝 The offer", LINKS.offer(one("offer"))) : one("tx") && url("🔍 Transaction", txLink(one("tx")));
+    const row = chat < 0 ? G.groupRow(one("chart"), act) : [one("chart") && url("📈 Chart", LINKS.token(one("chart"))), act, LIST()].filter(Boolean);
+    return { chat, body: { chat_id: chat, ...(topics.has(chat) ? { message_thread_id: topics.get(chat) } : {}), text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: [row] } } };
   });
 }
 
@@ -321,7 +329,7 @@ export async function minute(db, rpc, { st, alerts, trades, span, before, pairs,
   }
   if (span) await wallets(db, rpc, lines, { st, alerts, trades, span, pairs, byPair, names, wbdag, now }).catch((e) => errors.push("wallets: " + (e && e.message))); // the tokens' messages still go out
   if (now - (st.tidyAt || 0) >= 3600) { await tidy(db); st.personal = await counts(db); st.tidyAt = now; }
-  return messages(db, lines, prices, pairs);
+  return [...await messages(db, lines, prices, pairs), ...await G.weekly(db, { pairs, pools: st.pools, now }).catch((e) => { errors.push("weekly: " + (e && e.message)); return []; })];
 }
 
 // Followed wallets: their trades on Reef, tokens in and out, and BDAG in and out.
@@ -375,6 +383,6 @@ async function wallets(db, rpc, lines, { st, alerts, trades, span, pairs, byPair
 
 // How many people use this, for the status page. Numbers only.
 export async function counts(db) {
-  const r = await db.prepare("SELECT COUNT(DISTINCT chat) AS people, COUNT(DISTINCT CASE WHEN kind = 't' THEN key END) AS tokens, COUNT(DISTINCT CASE WHEN kind = 'w' THEN key END) AS wallets, COALESCE(SUM(kind = 'p'), 0) AS prices FROM follows").first();
-  return { people: r.people, tokens: r.tokens, wallets: r.wallets, prices: r.prices };
+  const r = await db.prepare("SELECT COUNT(DISTINCT CASE WHEN chat > 0 THEN chat END) AS people, COUNT(DISTINCT CASE WHEN chat < 0 THEN chat END) AS groups, COUNT(DISTINCT CASE WHEN kind = 't' THEN key END) AS tokens, COUNT(DISTINCT CASE WHEN kind = 'w' THEN key END) AS wallets, COALESCE(SUM(kind = 'p'), 0) AS prices FROM follows").first();
+  return { people: r.people, groups: r.groups, tokens: r.tokens, wallets: r.wallets, prices: r.prices };
 }
